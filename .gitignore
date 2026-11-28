@@ -6,6 +6,7 @@ runs/
 .DS_Store
 .vscode/
 outonparole
+*.dSYM/
 *.exe
 dist/
 sessions/

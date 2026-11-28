@@ -1,6 +1,8 @@
 CC      := clang
+# target the macOS the game is built on, so Homebrew's raylib (built for that release) links without warnings
+MACOS_MIN ?= $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1).0
 CFLAGS  := -std=c11 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter \
-           -mmacosx-version-min=26.0 -I/opt/homebrew/include -Iraw/raylib/src
+           -mmacosx-version-min=$(MACOS_MIN) -I/opt/homebrew/include -Iraw/raylib/src
 LDLIBS  := /opt/homebrew/lib/libraylib.a -framework OpenGL -framework Cocoa -framework IOKit \
            -framework CoreVideo -framework CoreAudio -framework AudioToolbox -framework QuartzCore
 
@@ -12,11 +14,32 @@ GEN := build/assets.c build/sfx.c
 outonparole: $(SRC) $(HEADERS) $(GEN)
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
-build/assets.c: tools/pack.py $(wildcard assets/*)
+build/assets.c: tools/pack.py $(wildcard assets/*) | build/.deps-ok
+	@mkdir -p build
 	python3 tools/pack.py
 
-build/sfx.c: tools/pack_sfx.py $(wildcard assets/sfx/*)
+build/sfx.c: tools/pack_sfx.py $(wildcard assets/sfx/*) | build/.deps-ok
 	python3 tools/pack_sfx.py
+
+# the dev build's one-time installs on macOS (see README); skipped elsewhere, e.g. in the linux container.
+# the generators wait for build/.deps-ok, so the check runs once; `make deps` runs it again
+define DEPS_CHECK
+[ "$$(uname)" = Darwin ] || exit 0; ok=1; \
+[ -f /opt/homebrew/lib/libraylib.a ] || { echo "missing raylib: brew install raylib"; ok=0; }; \
+python3 -c 'import numpy' 2>/dev/null || { case "$$(python3 -c 'import sys; print(sys.prefix)')" in \
+    /opt/homebrew/*) echo "missing numpy: brew install numpy";; \
+    *) echo "missing numpy: python3 -m pip install --user numpy";; esac; ok=0; }; \
+f=ffmpeg; [ -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg ] && f=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg; \
+$$f -hide_banner -encoders 2>/dev/null | grep -q libvorbis || { echo "missing ffmpeg with libvorbis: brew install ffmpeg-full"; ok=0; }; \
+[ $$ok = 1 ]
+endef
+
+deps:
+	@$(DEPS_CHECK)
+
+build/.deps-ok:
+	@$(DEPS_CHECK)
+	@mkdir -p build && touch $@
 
 size: outonparole
 	@strip -o build/stripped outonparole && ls -l build/stripped | awk '{print $$5, "bytes stripped"}'
@@ -32,7 +55,7 @@ viewer: tools/viewer.c src/pack.c src/game.h build/assets.c
 assets:
 	python3 tools/pack.py --force
 
-.PHONY: size clean viewer assets
+.PHONY: size clean viewer assets deps
 
 # release builds: raylib from source (tools/rl.sh), one stripped file per target
 OPT := -Os
