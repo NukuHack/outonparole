@@ -1,6 +1,8 @@
 CC      := clang
 # target the macOS the game is built on, so Homebrew's raylib (built for that release) links without warnings
 MACOS_MIN ?= $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1).0
+# raylib's own source (glad, stb_vorbis) at the version Homebrew installed
+RAYLIB_TAG ?= $(shell brew list --versions raylib 2>/dev/null | awk '{ sub(/_.*/, "", $$2); print $$2 }')
 CFLAGS  := -std=c11 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter \
            -mmacosx-version-min=$(MACOS_MIN) -I/opt/homebrew/include -Iraw/raylib/src
 LDLIBS  := /opt/homebrew/lib/libraylib.a -framework OpenGL -framework Cocoa -framework IOKit \
@@ -11,7 +13,7 @@ HEADERS := $(wildcard src/*.h)
 
 GEN := build/assets.c build/sfx.c
 
-outonparole: $(SRC) $(HEADERS) $(GEN)
+outonparole: $(SRC) $(HEADERS) $(GEN) | raw/raylib/src/raylib.h
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
 build/assets.c: tools/pack.py $(wildcard assets/*) | build/.deps-ok
@@ -20,6 +22,10 @@ build/assets.c: tools/pack.py $(wildcard assets/*) | build/.deps-ok
 
 build/sfx.c: tools/pack_sfx.py $(wildcard assets/sfx/*) | build/.deps-ok
 	python3 tools/pack_sfx.py
+
+raw/raylib/src/raylib.h:
+	@test -n "$(RAYLIB_TAG)" || { echo "raylib not found: brew install raylib"; exit 1; }
+	git -c advice.detachedHead=false clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git raw/raylib
 
 # the dev build's one-time installs on macOS (see README); skipped elsewhere, e.g. in the linux container.
 # the generators wait for build/.deps-ok, so the check runs once; `make deps` runs it again
