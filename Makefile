@@ -79,7 +79,7 @@ build/gl.used: $(SRC)
 	@mkdir -p build
 	@grep -ohE '\b(GLAD_)?gl[A-Z][A-Za-z0-9_]*' $(SRC) | sort -u > $@.tmp; cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/rl-%/libraylib.a: tools/rl.sh tools/glfwmap.py tools/gladtrim.py build/gl.used
+build/rl-%/libraylib.a: tools/rl.sh tools/glfwmap.py tools/gladtrim.py build/gl.used | raw/raylib/src/raylib.h
 	tools/rl.sh $*
 
 dist/OutOnParole-mac: OPT := -Oz
