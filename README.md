@@ -17,8 +17,9 @@ Needs clang, python3 + numpy, raylib source in `raw/raylib` and the model/sound 
     ./outonparole
 
 `ffmpeg-full` is needed because Homebrew's plain `ffmpeg` has no libvorbis encoder. On the first run `make`
-clones the raylib source matching the Homebrew version into `raw/raylib`. `make deps` lists anything that
-is missing. The models still need Blender and the packs in `raw/`.
+clones the raylib source matching the Homebrew version into `raw/raylib`. Without the model packs in `raw/`
+(and Blender), `tools/pack_placeholder.py` builds simple box models instead, so the game builds and runs
+with placeholder cars, people, guns and helicopter. `make deps` lists anything that is missing.
 
 ## controls
 

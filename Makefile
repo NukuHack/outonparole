@@ -16,9 +16,10 @@ GEN := build/assets.c build/sfx.c
 outonparole: $(SRC) $(HEADERS) $(GEN) | raw/raylib/src/raylib.h
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
-build/assets.c: tools/pack.py $(wildcard assets/*) | build/.deps-ok
+# the real models need blender and the source packs in raw/; without them, simple box placeholders
+build/assets.c: tools/pack.py tools/pack_placeholder.py $(wildcard assets/*) | build/.deps-ok
 	@mkdir -p build
-	python3 tools/pack.py
+	if [ -d raw/ubc ]; then python3 tools/pack.py; else python3 tools/pack_placeholder.py; fi
 
 build/sfx.c: tools/pack_sfx.py $(wildcard assets/sfx/*) | build/.deps-ok
 	python3 tools/pack_sfx.py
