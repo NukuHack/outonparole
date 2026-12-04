@@ -1,8 +1,12 @@
 CC      := clang
 PYTHON  ?= python3
 HOST_OS := $(shell uname -s)
+# target the macOS the game is built on, so Homebrew's raylib (built for that release) links without warnings
+MACOS_MIN ?= $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1).0
+# raylib's own source (glad, stb_vorbis) at the version Homebrew installed
+RAYLIB_TAG ?= $(shell brew list --versions raylib 2>/dev/null | awk '{ sub(/_.*/, "", $$2); print $$2 }')
 CFLAGS  := -std=c11 -O2 -g -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter \
-           -mmacosx-version-min=26.0 -I/opt/homebrew/include -Iraw/raylib/src
+           -mmacosx-version-min=$(MACOS_MIN) -I/opt/homebrew/include -Iraw/raylib/src
 LDLIBS  := /opt/homebrew/lib/libraylib.a -framework OpenGL -framework Cocoa -framework IOKit \
            -framework CoreVideo -framework CoreAudio -framework AudioToolbox -framework QuartzCore
 
@@ -11,14 +15,40 @@ HEADERS := $(wildcard src/*.h)
 
 GEN := build/assets.c build/sfx.c build/game_icon.c
 
-outonparole: $(SRC) $(HEADERS) $(GEN)
+outonparole: $(SRC) $(HEADERS) $(GEN) | raw/raylib/src/raylib.h
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
-build/assets.c: tools/pack.py tools/meshenc.py tools/carlook.py tools/gltfio.py tools/bl.py $(wildcard tools/prep_*.py)
-	"$(PYTHON)" tools/pack.py
+# the real models need blender and the source packs in raw/; without them, simple box placeholders
+build/assets.c: tools/pack.py tools/meshenc.py tools/carlook.py tools/gltfio.py tools/bl.py tools/pack_placeholder.py $(wildcard tools/prep_*.py) | build/.deps-ok
+	@mkdir -p build
+	if [ -d raw/ubc ]; then "$(PYTHON)" tools/pack.py; else "$(PYTHON)" tools/pack_placeholder.py; fi
 
-build/sfx.c: tools/pack_sfx.py src/game.h $(wildcard assets/sfx/*.ogg)
+build/sfx.c: tools/pack_sfx.py src/game.h $(wildcard assets/sfx/*.ogg) | build/.deps-ok
 	"$(PYTHON)" tools/pack_sfx.py
+
+raw/raylib/src/raylib.h:
+	@test -n "$(RAYLIB_TAG)" || { echo "raylib not found: brew install raylib"; exit 1; }
+	git -c advice.detachedHead=false clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git raw/raylib
+
+# the dev build's one-time installs on macOS (see README); skipped elsewhere, e.g. in the linux container.
+# the generators wait for build/.deps-ok, so the check runs once; `make deps` runs it again
+define DEPS_CHECK
+[ "$$(uname)" = Darwin ] || exit 0; ok=1; \
+[ -f /opt/homebrew/lib/libraylib.a ] || { echo "missing raylib: brew install raylib"; ok=0; }; \
+python3 -c 'import numpy' 2>/dev/null || { case "$$(python3 -c 'import sys; print(sys.prefix)')" in \
+    /opt/homebrew/*) echo "missing numpy: brew install numpy";; \
+    *) echo "missing numpy: python3 -m pip install --user numpy";; esac; ok=0; }; \
+f=ffmpeg; [ -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg ] && f=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg; \
+$$f -hide_banner -encoders 2>/dev/null | grep -q libvorbis || { echo "missing ffmpeg with libvorbis: brew install ffmpeg-full"; ok=0; }; \
+[ $$ok = 1 ]
+endef
+
+deps:
+	@$(DEPS_CHECK)
+
+build/.deps-ok:
+	@$(DEPS_CHECK)
+	@mkdir -p build && touch $@
 
 size: outonparole
 	@strip -o build/stripped outonparole && ls -l build/stripped | awk '{print $$5, "bytes stripped"}'
@@ -34,7 +64,7 @@ viewer: tools/viewer.c src/pack.c src/game.h build/assets.c
 assets:
 	"$(PYTHON)" tools/pack.py --force
 
-.PHONY: size clean viewer assets
+.PHONY: size clean viewer assets deps
 
 # release builds: raylib from source (tools/rl.sh), one stripped file per target
 OPT := -Os
@@ -51,7 +81,7 @@ build/gl.used: $(SRC)
 	@mkdir -p build
 	@grep -ohE '\b(GLAD_)?gl[A-Z][A-Za-z0-9_]*' $(SRC) | sort -u > $@.tmp; cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/rl-%/libraylib.a: tools/rl.sh tools/glfwmap.py tools/gladtrim.py build/gl.used $(wildcard raw/raylib/src/raylib.h)
+build/rl-%/libraylib.a: tools/rl.sh tools/glfwmap.py tools/gladtrim.py build/gl.used $(wildcard raw/raylib/src/raylib.h) | raw/raylib/src/raylib.h
 	PYTHON="$(PYTHON)" sh tools/rl.sh $*
 
 dist/OutOnParole-mac: OPT := -Oz

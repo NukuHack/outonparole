@@ -10,6 +10,19 @@ Built in C with raylib. Explore the city on foot or by car, play story missions,
 
 Download the executable for your system from [GitHub Releases](https://github.com/AHCITY/outonparole/releases). On Windows, run the `.exe`. On Linux x64, run `chmod +x OutOnParole-linux-x64` and then `./OutOnParole-linux-x64` from a graphical session. Required game assets are embedded. The [build instructions](docs/build.md) cover Windows, Linux, and macOS.
 
+### macOS from a fresh clone (development build)
+
+    brew install raylib ffmpeg-full
+    python3 -m pip install --user numpy   # or, if python3 is Homebrew's: brew install numpy
+    make
+    ./outonparole
+
+`ffmpeg-full` is needed because Homebrew's plain `ffmpeg` has no libvorbis encoder. On the first run `make`
+clones the raylib source matching the Homebrew version into `raw/raylib`. Without the model packs in `raw/`
+(and Blender), `tools/pack_placeholder.py` builds simple box models instead, so the game builds and runs
+with placeholder cars, people, guns and helicopter. `make deps` lists anything that is missing.
+
+
 Choose **New Game** to start at the police station. To create a checkpoint, use **Pause â†’ Save Game**. **Continue** restores saved progress and applies any outstanding hospital or arrest recovery. Graphics and audio settings are saved separately.
 
 Look for the garage icon near the police station. Stop nearby and press **G**, then use the arrows and **Enter** to store or retrieve a car. Each save has its own two slots, including vehicle condition, paint, and headlight setting. Double-click the garage icon on the full map for directions.

@@ -9,6 +9,8 @@ GAP = 256
 Q = "0.5"
 VSR = 16000
 VQ = "0"
+# homebrew's plain ffmpeg has no libvorbis; ffmpeg-full (keg-only) does
+FFMPEG = next((f for f in ("/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg",) if os.path.exists(f)), "ffmpeg")
 
 names = re.search(r"enum \{\s*(S_PISTOL.*?)S_COUNT", open(f"{ROOT}/src/game.h").read(), re.S).group(1)
 names = [n.strip()[2:].lower() for n in names.replace("\n", " ").split(",") if n.strip()]
@@ -20,12 +22,12 @@ def stream(group, sr, q, cut=()):
         offsets.append(len(starts))
         for f in files:
             if not os.path.exists(f): sys.exit("missing " + f)
-            raw = subprocess.run(["ffmpeg", "-v", "error", "-i", f, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+            raw = subprocess.run([FFMPEG, "-v", "error", "-i", f, "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
                                  capture_output=True, check=True).stdout
             starts.append(len(pcm) // 2)
             pcm += raw + bytes(GAP * 2)
     starts.append(len(pcm) // 2)
-    ogg = subprocess.run(["ffmpeg", "-v", "error", "-f", "s16le", "-ar", str(sr), "-ac", "1", "-i", "-",
+    ogg = subprocess.run([FFMPEG, "-v", "error", "-f", "s16le", "-ar", str(sr), "-ac", "1", "-i", "-",
                           "-c:a", "libvorbis", "-q:a", q, *cut, "-fflags", "+bitexact", "-f", "ogg", "-"],
                          input=pcm, capture_output=True, check=True).stdout
     return ogg, offsets, starts, len(pcm) // 2
