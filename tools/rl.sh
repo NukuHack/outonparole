@@ -52,7 +52,16 @@ win)
     LTO=${WIN_RAYLIB_LTO--flto}
     EXTRA="-DUNICODE" ;;
 linux)
-    CC="clang -fno-pie"; AR=llvm-ar; OPT=-Oz # clang+lld lto gives the smallest elf
+    # LINUX_TOOLCHAIN=clang|gcc; default: clang+lld when installed, else plain gcc
+    if [ -z "$LINUX_TOOLCHAIN" ]; then
+        if command -v clang >/dev/null && command -v ld.lld >/dev/null && command -v llvm-ar >/dev/null; then
+            LINUX_TOOLCHAIN=clang; else LINUX_TOOLCHAIN=gcc; fi
+    fi
+    if [ "$LINUX_TOOLCHAIN" = clang ]; then
+        CC="clang -fno-pie"; AR=llvm-ar; OPT=-Oz # clang+lld lto gives the smallest elf
+    else
+        CC="gcc -fno-pie"; AR=gcc-ar
+    fi
     EXTRA="-D_GLFW_X11" ;;
 linuxtest)
     CC="gcc -fno-pie"; AR=gcc-ar

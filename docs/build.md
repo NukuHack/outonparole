@@ -16,10 +16,18 @@ The Windows build was tested with raylib 6.2
   `WIN_GCC`, `WIN_AR`, `WINCC`, and `WIN_RES` override the default tools. With
   w64devkit, run `make win WIN_RAYLIB_LTO=` because its GCC omits LTO.
   Use `WIN_EXE=dist/windows-x64/OutOnParole.exe` to build beside a running copy.
-- Linux (x86-64): install Clang, LLD, LLVM, GNU Make and the OpenGL, X11,
-  ALSA and related development packages listed in `tools/linux.Dockerfile`.
-  Run `make linux-native` or use `make linux` with Docker. The output is
-  `dist/OutOnParole-linux`.
+- Linux (x86-64), native, no Docker: run `tools/build-linux.sh`. It checks
+  for the build dependencies and prints the matching `apt`, `dnf` or `pacman`
+  command if any are missing, fetches raylib into `raw/raylib` (the tested
+  commit), downloads the models from the web build (see Model inputs), and
+  runs `make linux-native`. The output is `dist/OutOnParole-linux`.
+  Options: `--placeholders` (skip the download and use box models) and
+  `--run` (start the game afterwards). The compiler is Clang with LLD when
+  both are installed, otherwise plain GCC; force one with
+  `LINUX_TOOLCHAIN=gcc` or `clang`. Needs make, git, GCC or Clang,
+  pkg-config, Python 3 with NumPy, ffmpeg with libvorbis, and the X11, OpenGL
+  and ALSA development packages. Running the game needs an X11 or XWayland
+  session with OpenGL 3.3. `make linux` still builds in Docker if you prefer.
 - macOS: `make` uses the existing Homebrew raylib development setup.
   `make mac` builds the arm64 release. `make dist` builds all three releases
   from the macOS cross-build environment.

@@ -26,9 +26,16 @@ build/assets.c: tools/pack.py tools/meshenc.py tools/carlook.py tools/gltfio.py 
 build/sfx.c: tools/pack_sfx.py src/game.h $(wildcard assets/sfx/*.ogg) | build/.deps-ok
 	"$(PYTHON)" tools/pack_sfx.py
 
+# raylib source: Homebrew's version on macOS, otherwise the commit the release builds are tested with
+RAYLIB_COMMIT ?= 02566453880e06bec97f5b8160fa6fe1e98397ca
 raw/raylib/src/raylib.h:
-	@test -n "$(RAYLIB_TAG)" || { echo "raylib not found: brew install raylib"; exit 1; }
-	git -c advice.detachedHead=false clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git raw/raylib
+	@mkdir -p raw
+	@if [ -n "$(RAYLIB_TAG)" ]; then \
+	    git -c advice.detachedHead=false clone --depth 1 --branch $(RAYLIB_TAG) https://github.com/raysan5/raylib.git raw/raylib; \
+	else \
+	    git init -q raw/raylib && git -C raw/raylib remote add origin https://github.com/raysan5/raylib.git \
+	    && git -C raw/raylib fetch -q --depth 1 origin $(RAYLIB_COMMIT) && git -C raw/raylib -c advice.detachedHead=false checkout -q FETCH_HEAD; \
+	fi
 
 # the dev build's one-time installs on macOS (see README); skipped elsewhere, e.g. in the linux container.
 # the generators wait for build/.deps-ok, so the check runs once; `make deps` runs it again
@@ -137,11 +144,20 @@ $(WIN_EXE): $(WINOBJ) build/win/icon.o build/rl-win/libraylib.a Makefile
 	$(WIN_GCC) $(WINOBJ) build/win/icon.o build/rl-win/libraylib.a -o $@ \
 	    -static -mwindows -Wl,--gc-sections,--no-insert-timestamp -s -lopengl32 -lgdi32 -lwinmm -lshell32 -lws2_32
 
+# native linux: clang+lld when installed (smallest binary), else plain gcc. Force with LINUX_TOOLCHAIN=gcc|clang
+LINUX_TOOLCHAIN ?= $(if $(and $(shell command -v clang 2>/dev/null),$(shell command -v ld.lld 2>/dev/null),$(shell command -v llvm-ar 2>/dev/null)),clang,gcc)
+export LINUX_TOOLCHAIN
+ifeq ($(LINUX_TOOLCHAIN),clang)
 dist/OutOnParole-linux: OPT := -Oz
+LINUX_LINK = clang -fno-pie -fdata-sections $(REL) $(REL_SRC) build/rl-linux/libraylib.a -o $@ \
+    -fuse-ld=lld -no-pie -Wl,--gc-sections -Wl,--build-id=none -s -lm -lpthread -ldl -lrt
+else
+LINUX_LINK = gcc -fno-pie -fdata-sections $(REL) $(REL_SRC) build/rl-linux/libraylib.a -o $@ \
+    -no-pie -Wl,--gc-sections -Wl,--build-id=none -s -lm -lpthread -ldl -lrt
+endif
 dist/OutOnParole-linux: $(SRC) $(HEADERS) $(GEN) build/rel/shaders.c build/rl-linux/libraylib.a
 	@mkdir -p dist
-	clang -fno-pie -fdata-sections $(REL) $(REL_SRC) build/rl-linux/libraylib.a -o $@ \
-	    -fuse-ld=lld -no-pie -Wl,--gc-sections -Wl,--build-id=none -s -lm -lpthread -ldl -lrt
+	$(LINUX_LINK)
 
 mac: dist/OutOnParole-mac
 win: $(WIN_EXE)

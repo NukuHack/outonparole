@@ -10,6 +10,12 @@ Built in C with raylib. Explore the city on foot or by car, play story missions,
 
 Download the executable for your system from [GitHub Releases](https://github.com/AHCITY/outonparole/releases). On Windows, run the `.exe`. On Linux x64, run `chmod +x OutOnParole-linux-x64` and then `./OutOnParole-linux-x64` from a graphical session. Required game assets are embedded. The [build instructions](docs/build.md) cover Windows, Linux, and macOS.
 
+### Linux from a fresh clone (native, no Docker)
+
+    tools/build-linux.sh --run
+
+See [build instructions](docs/build.md) for the dependency list and options.
+
 ### macOS from a fresh clone (development build)
 
     brew install raylib ffmpeg-full
