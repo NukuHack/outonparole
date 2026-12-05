@@ -3,7 +3,7 @@ name: Development checks
 on:
   push:
     branches: [main]
-    paths: ['tools/net_*.c', 'tools/net_session.h', 'tools/net_test.py', 'tools/test_lobby.py', 'src/netplay.*', '.github/workflows/network-probe.yml']
+    paths: ['tools/net_*.c', 'tools/net_session.h', 'tools/test_lobby.c', 'tools/testutil.h', 'src/netplay.*', 'Makefile', '.github/workflows/network-probe.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,9 +16,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Verify local UDP handshake, round trip and shutdown
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror tools/net_session.c tools/net_probe.c -o /tmp/net_probe
-          python3 tools/net_test.py /tmp/net_probe
+          make build/tools/net_probe build/tools/net_test
+          build/tools/net_test build/tools/net_probe
       - name: Verify eight lobby slots and admission
         run: |
-          cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc src/netplay.c tools/net_lobby_probe.c -o /tmp/net_lobby
-          python3 tools/test_lobby.py /tmp/net_lobby
+          make build/tools/net_lobby build/tools/test_lobby
+          build/tools/test_lobby build/tools/net_lobby

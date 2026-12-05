@@ -1,6 +1,6 @@
-# packs the blender intermediates into build/assets.c. run through `make`, or `make assets` to redo the blender step
-import argparse, hashlib, lzma, os, shutil, subprocess, struct, sys
-from pathlib import Path
+# packs the blender intermediates into build/assets.c. run through `make`, or `make assets` to redo the blender step.
+# the other ways to get build/assets.c (box placeholders, the web build's pack) are in C: tools/mk/pack.c
+import argparse, lzma, os, shutil, subprocess, struct, sys
 import numpy as np
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -246,25 +246,9 @@ def main():
     open(os.path.join(BUILD, 'assets.c'), 'w').write(c_array(blob))
 
 
-def import_web_pack(wasm):
-    # The public browser build contains the same five-section format read by src/pack.c.
-    data = wasm.read_bytes()
-    if hashlib.sha256(data).hexdigest() != 'cfca2044b58ad407ba9753684e9a5bdea3de090aed38953cdf617c6674a76f10':
-        sys.exit("The WebAssembly file does not match the verified browser build.")
-    blob = data[454220:683069]
-    print(f'Imported {len(blob)} packed model bytes from {wasm}.')
-    os.makedirs(BUILD, exist_ok=True)
-    Path(BUILD, 'assets.c').write_text(c_array(blob), encoding='ascii', newline='\n')
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--force', action='store_true', help='regenerate model intermediates with Blender')
-    mode.add_argument('--from-web-wasm', type=Path, help='import the pack from the verified browser binary')
+    parser.add_argument('--force', action='store_true', help='regenerate model intermediates with Blender')
     args = parser.parse_args()
     FORCE = args.force
-    if args.from_web_wasm:
-        import_web_pack(args.from_web_wasm)
-    else:
-        main()
+    main()

@@ -16,7 +16,8 @@ The Windows build was tested with raylib 6.2
   `WIN_GCC`, `WIN_AR`, `WINCC`, and `WIN_RES` override the default tools. With
   w64devkit, run `make win WIN_RAYLIB_LTO=` because its GCC omits LTO.
   Use `WIN_EXE=dist/windows-x64/OutOnParole.exe` to build beside a running copy.
-- Linux (x86-64), native, no Docker: run `tools/build-linux.sh`. It checks
+- Linux (x86-64), native, no Docker: run `mkdir -p build && cc -o build/build-linux tools/build-linux.c && build/build-linux`
+  from the repository root. It checks
   for the build dependencies and prints the matching `apt`, `dnf` or `pacman`
   command if any are missing, fetches raylib into `raw/raylib` (the tested
   commit), downloads the models from the web build (see Model inputs), and
@@ -24,24 +25,35 @@ The Windows build was tested with raylib 6.2
   Options: `--placeholders` (skip the download and use box models) and
   `--run` (start the game afterwards). The compiler is Clang with LLD when
   both are installed, otherwise plain GCC; force one with
-  `LINUX_TOOLCHAIN=gcc` or `clang`. Needs make, git, GCC or Clang,
-  pkg-config, Python 3 with NumPy, ffmpeg with libvorbis, and the X11, OpenGL
-  and ALSA development packages. Running the game needs an X11 or XWayland
+  `LINUX_TOOLCHAIN=gcc` or `clang`. Needs make, git, curl, GCC or Clang,
+  pkg-config, ffmpeg with libvorbis, and the liblzma, zlib, X11, OpenGL and
+  ALSA development packages. Running the game needs an X11 or XWayland
   session with OpenGL 3.3. `make linux` still builds in Docker if you prefer.
 - macOS: `make` uses the existing Homebrew raylib development setup.
   `make mac` builds the arm64 release. `make dist` builds all three releases
   from the macOS cross-build environment.
 
-Use `make PYTHON=/path/to/python3` with the desired target to select a Python
-executable. Set `BLENDER` to the Blender executable if Blender is outside
-`PATH`. The source archive includes the Ogg files under `assets/sfx`.
+The build tooling is plain C. `make` compiles it once, with the host C compiler
+(`HOSTCC`, default `cc`), into `build/mk` from `tools/mk/`; it needs the
+liblzma and zlib development headers (`brew install xz` on macOS, `liblzma-dev
+zlib1g-dev` on Debian/Ubuntu, `mingw-w64-x86_64-xz mingw-w64-x86_64-zlib` in
+MSYS2). `build/mk` generates the shader, gamepad, icon, model and sound data,
+trims and builds raylib (`mk rl`), and checks the release size (`mk check-size`).
+Python 3 with NumPy and Blender are needed only to regenerate the prepared
+models from the source packs (`make assets`, below); `make PYTHON=/path/to/python3`
+selects the interpreter, and `BLENDER` names the Blender executable if it is
+outside `PATH`. The source archive includes the Ogg files under `assets/sfx`.
+
+`make check-net` builds and runs the loopback network checks, and `make relay`
+builds the private relay (`build/tools/relay`). The network programs in
+`tools/` are POSIX C; the relay also builds on Windows (see `docs/relay.md`).
 
 ### Model inputs
 
 The public source archive omits the prepared models and `build/assets.c`.
 To recreate the local build, obtain the verified
 [browser binary](https://outonparole-web.vercel.app/outonparole.wasm) and run
-`python3 tools/pack.py --from-web-wasm /path/to/outonparole.wasm`. The tool
+`make build/mk && build/mk pack --from-web-wasm /path/to/outonparole.wasm`. The tool
 verifies the binary's SHA-256 and extracts its embedded model data unchanged.
 All five sections match the desktop loader. The browser build's exact
 equivalence to the original desktop model pack is unverified.

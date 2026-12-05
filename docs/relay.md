@@ -6,9 +6,9 @@ A reachable host starts **Multiplayer → Host lobby** and selects **Enter city*
 
 ## Private relay
 
-For different networks where the host cannot accept inbound connections, run the included relay on a Linux or Windows machine with a reachable public IPv4 address and UDP 39721 permitted. Python 3 is the relay's only dependency. Clients still use the normal game executable.
+For different networks where the host cannot accept inbound connections, run the included relay on a Linux or Windows machine with a reachable public IPv4 address and UDP 39721 permitted. The relay is a single C file with no dependencies beyond a C compiler. Build it once with `cc -O2 -o relay tools/relay.c` (on Windows with MinGW, add `-lws2_32 -lbcrypt`), or run `make relay` to get `build/tools/relay`. Clients still use the normal game executable.
 
-    python3 tools/relay.py --advertise YOUR_RELAY_IPV4
+    ./relay --advertise YOUR_RELAY_IPV4
 
 The process prints a private invite. The host pastes the invite into **Host via relay** and selects **Enter city**. Friends paste it into **Join via relay** and enter when the city opens. Only the relay needs to accept incoming traffic. Keep the invite inside your group. Restart the relay for a new invite. The relay handles a single room, expires inactive connections, and routes only Out on Parole datagrams. Run it on a server you control or trust.
 

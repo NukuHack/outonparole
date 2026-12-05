@@ -12,20 +12,19 @@ Download the executable for your system from [GitHub Releases](https://github.co
 
 ### Linux from a fresh clone (native, no Docker)
 
-    tools/build-linux.sh --run
+    mkdir -p build && cc -o build/build-linux tools/build-linux.c && build/build-linux --run
 
 See [build instructions](docs/build.md) for the dependency list and options.
 
 ### macOS from a fresh clone (development build)
 
-    brew install raylib ffmpeg-full
-    python3 -m pip install --user numpy   # or, if python3 is Homebrew's: brew install numpy
+    brew install raylib ffmpeg-full xz
     make
     ./outonparole
 
 `ffmpeg-full` is needed because Homebrew's plain `ffmpeg` has no libvorbis encoder. On the first run `make`
 clones the raylib source matching the Homebrew version into `raw/raylib`. Without the model packs in `raw/`
-(and Blender), `tools/pack_placeholder.py` builds simple box models instead, so the game builds and runs
+(and Blender), `tools/mk/pack.c` builds simple box models instead, so the game builds and runs
 with placeholder cars, people, guns and helicopter. `make deps` lists anything that is missing.
 
 

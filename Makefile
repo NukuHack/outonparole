@@ -1,6 +1,18 @@
 CC      := clang
+# PYTHON is only for the Blender model pipeline (tools/pack.py, used when raw/ubc exists); everything else is C
 PYTHON  ?= python3
 HOST_OS := $(shell uname -s)
+# the build tool (tools/mk): generators, raylib trimming, size check. built with the host compiler
+HOSTCC  ?= cc
+MK      ?= build/mk
+MK_LIBS ?= -llzma -lz -lm
+MK_FLAGS := -std=gnu11 -O2 -Wall -Wextra -ffp-contract=off
+ifeq ($(HOST_OS),Darwin)
+MK_FLAGS += -I/opt/homebrew/include -L/opt/homebrew/lib
+endif
+ifneq (,$(findstring MINGW,$(HOST_OS))$(findstring MSYS,$(HOST_OS)))
+MK_FLAGS += -D__USE_MINGW_ANSI_STDIO=1
+endif
 # target the macOS the game is built on, so Homebrew's raylib (built for that release) links without warnings
 MACOS_MIN ?= $(shell sw_vers -productVersion 2>/dev/null | cut -d. -f1).0
 # raylib's own source (glad, stb_vorbis) at the version Homebrew installed
@@ -15,16 +27,21 @@ HEADERS := $(wildcard src/*.h)
 
 GEN := build/assets.c build/sfx.c build/game_icon.c
 
+$(MK): $(wildcard tools/mk/*.c tools/mk/*.h)
+	@mkdir -p "$(@D)"
+	$(HOSTCC) $(MK_FLAGS) $(wildcard tools/mk/*.c) -o $@ $(MK_LIBS)
+
 outonparole: $(SRC) $(HEADERS) $(GEN) | raw/raylib/src/raylib.h
 	$(CC) $(CFLAGS) $(SRC) $(GEN) -o $@ $(LDLIBS)
 
 # the real models need blender and the source packs in raw/; without them, simple box placeholders
-build/assets.c: tools/pack.py tools/meshenc.py tools/carlook.py tools/gltfio.py tools/bl.py tools/pack_placeholder.py $(wildcard tools/prep_*.py) | build/.deps-ok
+# depends on the generator sources, not the tool binary: rebuilding the tool must not replace an imported model pack
+build/assets.c: tools/mk/pack.c tools/mk/meshenc.c tools/mk/meshenc.h tools/pack.py tools/meshenc.py tools/carlook.py tools/gltfio.py tools/bl.py $(wildcard tools/prep_*.py) | $(MK) build/.deps-ok
 	@mkdir -p build
-	if [ -d raw/ubc ]; then "$(PYTHON)" tools/pack.py; else "$(PYTHON)" tools/pack_placeholder.py; fi
+	if [ -d raw/ubc ]; then "$(PYTHON)" tools/pack.py; else $(MK) pack --placeholder; fi
 
-build/sfx.c: tools/pack_sfx.py src/game.h $(wildcard assets/sfx/*.ogg) | build/.deps-ok
-	"$(PYTHON)" tools/pack_sfx.py
+build/sfx.c: tools/mk/packsfx.c src/game.h $(wildcard assets/sfx/*.ogg) | $(MK) build/.deps-ok
+	$(MK) pack-sfx
 
 # raylib source: Homebrew's version on macOS, otherwise the commit the release builds are tested with
 RAYLIB_COMMIT ?= 02566453880e06bec97f5b8160fa6fe1e98397ca
@@ -42,9 +59,7 @@ raw/raylib/src/raylib.h:
 define DEPS_CHECK
 [ "$$(uname)" = Darwin ] || exit 0; ok=1; \
 [ -f /opt/homebrew/lib/libraylib.a ] || { echo "missing raylib: brew install raylib"; ok=0; }; \
-python3 -c 'import numpy' 2>/dev/null || { case "$$(python3 -c 'import sys; print(sys.prefix)')" in \
-    /opt/homebrew/*) echo "missing numpy: brew install numpy";; \
-    *) echo "missing numpy: python3 -m pip install --user numpy";; esac; ok=0; }; \
+printf '#include <lzma.h>\n#include <zlib.h>\nint main(void){return 0;}\n' | $(HOSTCC) $(MK_FLAGS) -x c - -o /dev/null 2>/dev/null || { echo "missing liblzma/zlib headers: brew install xz"; ok=0; }; \
 f=ffmpeg; [ -x /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg ] && f=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg; \
 $$f -hide_banner -encoders 2>/dev/null | grep -q libvorbis || { echo "missing ffmpeg with libvorbis: brew install ffmpeg-full"; ok=0; }; \
 [ $$ok = 1 ]
@@ -69,27 +84,27 @@ viewer: tools/viewer.c src/pack.c src/game.h build/assets.c
 	./build/viewer
 
 assets:
-	"$(PYTHON)" tools/pack.py --force
+	"$(PYTHON)" tools/pack.py --force   # the Blender step: needs Python with NumPy and Blender (docs/build.md)
 
 .PHONY: size clean viewer assets deps
 
-# release builds: raylib from source (tools/rl.sh), one stripped file per target
+# release builds: raylib from source (mk rl), one stripped file per target
 OPT := -Os
 REL = -std=gnu11 $(OPT) -flto -ffunction-sections -fno-unwind-tables -fno-asynchronous-unwind-tables \
        -fno-stack-protector -DRELEASE -w -Isrc -Iraw/raylib/src
 REL_SRC := $(filter-out src/render.c src/fx.c,$(SRC)) build/rel/render.c build/rel/fx.c build/rel/shaders.c $(GEN)
 
-build/rel/shaders.c: tools/shaders.py src/render.c src/fx.c
+build/rel/shaders.c: tools/mk/shaders.c src/render.c src/fx.c | $(MK)
 	@mkdir -p build/rel
-	"$(PYTHON)" tools/shaders.py build/rel src/render.c src/fx.c
+	$(MK) shaders build/rel src/render.c src/fx.c
 
-# every gl* name the game source mentions; the glad trim in rl.sh keeps exactly those (plus raylib's own)
+# every gl* name the game source mentions; the glad trim in mk rl keeps exactly those (plus raylib's own)
 build/gl.used: $(SRC)
 	@mkdir -p build
 	@grep -ohE '\b(GLAD_)?gl[A-Z][A-Za-z0-9_]*' $(SRC) | sort -u > $@.tmp; cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-build/rl-%/libraylib.a: tools/rl.sh tools/glfwmap.py tools/gladtrim.py build/gl.used $(wildcard raw/raylib/src/raylib.h) | raw/raylib/src/raylib.h
-	PYTHON="$(PYTHON)" sh tools/rl.sh $*
+build/rl-%/libraylib.a: tools/mk/rl.c tools/mk/glfwmap.c tools/mk/gladtrim.c build/gl.used $(wildcard raw/raylib/src/raylib.h) | $(MK) raw/raylib/src/raylib.h
+	$(MK) rl $*
 
 dist/OutOnParole-mac: OPT := -Oz
 dist/OutOnParole-mac: $(SRC) $(HEADERS) $(GEN) build/rel/shaders.c build/rl-mac/libraylib.a
@@ -127,13 +142,13 @@ build/win/%.o: build/%.c
 	@mkdir -p build/win
 	$(WINCC) $(WINFLAGS) -c $< -o $@
 
-build/oop.ico: assets/icon.svg tools/icon.py
+build/oop.ico: assets/icon.svg tools/mk/icon.c | $(MK)
 	@mkdir -p build
-	"$(PYTHON)" tools/icon.py $< $@
+	$(MK) icon $< $@
 
-build/game_icon.c: assets/icon.svg tools/icon.py
+build/game_icon.c: assets/icon.svg tools/mk/icon.c | $(MK)
 	@mkdir -p build
-	"$(PYTHON)" tools/icon.py $< $@
+	$(MK) icon $< $@
 
 build/win/icon.o: tools/windows.rc build/oop.ico
 	@mkdir -p build/win
@@ -166,18 +181,19 @@ linux-native: dist/OutOnParole-linux
 # the linux build runs inside an x86_64 ubuntu container (colima); raylib's linux objects are built there too
 linux: $(SRC) $(HEADERS) $(GEN)
 	@docker image inspect oop-linux >/dev/null 2>&1 || docker build --platform linux/amd64 -t oop-linux -f tools/linux.Dockerfile tools
-	docker run --rm --platform linux/amd64 -v "$(CURDIR):/w" -w /w oop-linux make dist/OutOnParole-linux
+	docker run --rm --platform linux/amd64 -v "$(CURDIR):/w" -w /w oop-linux make MK=build/mk-linux dist/OutOnParole-linux
 
 SIZE_LIMIT ?= 1500000
 SIZE_EXE ?= dist/OutOnParole.exe
 # Pass any files that must accompany this executable, including license notices.
 SIZE_FILES ?=
-check-size:
-	"$(PYTHON)" tools/check_size.py --limit "$(SIZE_LIMIT)" "$(SIZE_EXE)" $(SIZE_FILES)
+check-size: | $(MK)
+	$(MK) check-size --limit "$(SIZE_LIMIT)" "$(SIZE_EXE)" $(SIZE_FILES)
 
+dist: | $(MK)
 dist: mac win linux
 	@for exe in dist/OutOnParole-mac "$(WIN_EXE)" dist/OutOnParole-linux; do \
-	    "$(PYTHON)" tools/check_size.py --limit "$(SIZE_LIMIT)" "$$exe" || exit $$?; \
+	    $(MK) check-size --limit "$(SIZE_LIMIT)" "$$exe" || exit $$?; \
 	done
 
 # a native arm64 linux box with a virtual display, for testing while the mac's screen is locked
@@ -186,6 +202,41 @@ build/oop-test: $(SRC) $(HEADERS) $(GEN) build/rel/shaders.c build/rl-linuxtest/
 
 testbox: $(SRC) $(HEADERS) $(GEN)
 	@docker image inspect oop-test >/dev/null 2>&1 || docker build -t oop-test -f tools/test.Dockerfile tools
-	docker run --rm -v "$(CURDIR):/w" -w /w oop-test make build/oop-test
+	docker run --rm -v "$(CURDIR):/w" -w /w oop-test make MK=build/mk-linux build/oop-test
 
 .PHONY: mac win linux linux-native dist testbox check-size
+
+# ---- the relay and the network checks (POSIX; plain C, no build tool needed)
+NETDIR := build/tools
+NETCC  := $(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Werror
+
+relay: $(NETDIR)/relay
+
+$(NETDIR)/relay: tools/relay.c
+	@mkdir -p $(NETDIR)
+	$(NETCC) $< -o $@
+
+$(NETDIR)/net_probe: tools/net_probe.c tools/net_session.c tools/net_session.h
+	@mkdir -p $(NETDIR)
+	$(NETCC) tools/net_session.c tools/net_probe.c -o $@
+
+$(NETDIR)/net_lobby: tools/net_lobby_probe.c src/netplay.c src/netplay.h
+	@mkdir -p $(NETDIR)
+	$(NETCC) -Isrc src/netplay.c tools/net_lobby_probe.c -o $@
+
+$(NETDIR)/%: tools/%.c tools/testutil.h
+	@mkdir -p $(NETDIR)
+	$(NETCC) $< -o $@
+
+# loopback UDP handshake and lobby checks (what CI runs); no game binary needed
+check-net: $(NETDIR)/net_probe $(NETDIR)/net_test $(NETDIR)/net_lobby $(NETDIR)/test_lobby
+	$(NETDIR)/net_test $(NETDIR)/net_probe
+	$(NETDIR)/test_lobby $(NETDIR)/net_lobby
+
+# two muted games in one lobby; GAME=dist/OutOnParole-linux-x64. run under xvfb-run on a headless box;
+# OOP_TEST_SCALE=N stretches the waits on a slow machine
+check-multiplayer: $(NETDIR)/test_multiplayer $(NETDIR)/relay
+	$(NETDIR)/test_multiplayer "$(GAME)"
+	$(NETDIR)/test_multiplayer "$(GAME)" --relay
+
+.PHONY: relay check-net check-multiplayer
