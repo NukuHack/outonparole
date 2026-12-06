@@ -10,6 +10,7 @@
 //            --pack=none|lzma|auto              compress the model pack with liblzma           (default: none)
 //            --audio=raw|ffmpeg|auto            re-encode the sounds with ffmpeg+libvorbis     (default: raw)
 //            --best                             --pack=auto --audio=auto: use whatever is installed
+//            --release                          optimised, stripped build (what `release` does, but usable with `windows`)
 //            -- ARGS                            (with run) pass ARGS on to the game
 // The settings are remembered in build/, so `./nob --models=web --pack=lzma` once is enough; later runs reuse them.
 // Environment: CC (compiler), HOSTCC (for the generator when cross-compiling), BLENDER, FFMPEG (executables), WASM_URL (where --models=web downloads from).
@@ -579,6 +580,7 @@ static void print_help(void)
          "  --audio=ffmpeg         sounds re-encoded into two vorbis streams (smaller exe)    needs: ffmpeg with libvorbis\n"
          "  --pack=auto / --audio=auto   use the compression only if it is installed\n"
          "  --best                 --pack=auto --audio=auto\n"
+         "  --release              optimised, stripped build; the same as the release command, and works with windows too\n"
          "  -- ARGS                with run: pass ARGS to the game\n"
          "\n"
          "always needed: a C compiler; git the first time (fetches raylib and miniaudio into raw/);\n"
@@ -608,6 +610,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "--pack=", 7)) opt_pack = a + 7;
         else if (!strncmp(a, "--audio=", 8)) opt_audio = a + 8;
         else if (!strcmp(a, "--best")) { if (!opt_pack) opt_pack = "auto"; if (!opt_audio) opt_audio = "auto"; }
+        else if (!strcmp(a, "--release")) release_build = true;
         else if (!strcmp(a, "--help") || !strcmp(a, "-h")) command = "help";
         else if (a[0] == '-') { nob_log(NOB_ERROR, "unknown option '%s' (./nob help lists them)", a); return 1; }
         else if (!command) command = a;

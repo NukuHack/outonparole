@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # Extra arguments for the packaged (release) builds. --models=web downloads the real car/person/gun
+  # models; set this to "" for the box placeholder models, or "--models=web --audio=ffmpeg" etc.
+  RELEASE_FLAGS: --models=web
+  # Version used for the very first release, when the repository has no vX.Y.Z tag yet.
+  INITIAL_VERSION: v2.3.1
+
 jobs:
   linux:
     runs-on: ubuntu-24.04
@@ -24,6 +31,27 @@ jobs:
           ./nob build
       - name: Network checks (UDP handshake, lobby slots)
         run: ./nob test
+      - name: Package the release build
+        run: |
+          rm -f outonparole
+          ./nob release $RELEASE_FLAGS
+          file outonparole
+          mkdir -p dist
+          tar -czf dist/OutOnParole-linux-x64.tar.gz outonparole
+          # licence texts for the bundled libraries, shipped next to the binaries
+          {
+            printf -- '--- raylib ---\n'
+            cat raw/raylib/LICENSE
+            printf '\n--- GLFW ---\n'
+            cat raw/raylib/src/external/glfw/LICENSE.md
+            printf '\n--- Tabler Icons ---\n'
+            cat assets/LICENSE-Tabler.txt
+          } > dist/NOTICES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: OutOnParole-linux-x64
+          path: dist/*
+          retention-days: 7
 
   linux-best:
     # the optional paths: liblzma for the model pack, ffmpeg with libvorbis for the sounds
@@ -51,3 +79,145 @@ jobs:
         run: |
           cc -o nob nob.c
           ./nob windows
+      - name: Package the release build
+        run: |
+          rm -f OutOnParole.exe
+          ./nob windows --release $RELEASE_FLAGS
+          mkdir -p dist
+          cp OutOnParole.exe dist/OutOnParole-windows-x64.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: OutOnParole-windows-x64
+          path: dist/*
+          retention-days: 7
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest      # Apple silicon
+            arch: arm64
+          - runner: macos-15-intel    # Intel (GitHub plans to retire this label in fall 2027)
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    env:
+      # without this the binary would need the macOS version of the runner (15 or newer)
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build the game
+        run: |
+          cc -o nob nob.c
+          ./nob build
+      - name: Network checks (UDP handshake, lobby slots)
+        run: ./nob test
+      - name: Package the release build
+        run: |
+          rm -f outonparole
+          ./nob release $RELEASE_FLAGS
+          file outonparole
+          lipo -archs outonparole
+          # not stripped on purpose: stripping would break the ad-hoc signature Apple silicon requires
+          mkdir -p dist
+          tar -czf dist/OutOnParole-macos-${{ matrix.arch }}.tar.gz outonparole
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: OutOnParole-macos-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  release:
+    # only on a push to main (or a manual run of main); pull requests never publish anything
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [linux, linux-best, windows-cross, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0   # all tags and history, to pick the next version and to see commit messages
+      - name: Work out the next version
+        id: version
+        run: |
+          set -euo pipefail
+          semver='^v[0-9]+\.[0-9]+\.[0-9]+$'
+
+          # re-running the workflow on a commit that is already released must not make a second release
+          if git tag --points-at HEAD | grep -E "$semver" >/dev/null; then
+            echo "This commit is already released as $(git tag --points-at HEAD | grep -E "$semver" | sed -n 1p)."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          last=$(git tag -l 'v*' --sort=-v:refname | grep -E "$semver" | sed -n 1p || true)
+          if [ -z "$last" ]; then
+            next="$INITIAL_VERSION"
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            msgs=$(git log "$last..HEAD" --format=%B)
+            if [[ "$msgs" == *'#major'* ]]; then
+              major=$((major + 1)); minor=0; patch=0
+            elif [[ "$msgs" == *'#minor'* ]]; then
+              minor=$((minor + 1)); patch=0
+            else
+              patch=$((patch + 1))
+            fi
+            next="v$major.$minor.$patch"
+          fi
+          echo "Previous: ${last:-none}   Next: $next"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        if: steps.version.outputs.skip != 'true'
+        with:
+          pattern: OutOnParole-*
+          path: dist
+          merge-multiple: true
+      - name: Create the tag and the release
+        if: steps.version.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          # the NOTICES.txt of the Linux job is the one copy that goes on the release
+          for f in OutOnParole-windows-x64.exe OutOnParole-linux-x64.tar.gz \
+                   OutOnParole-macos-arm64.tar.gz OutOnParole-macos-x64.tar.gz NOTICES.txt; do
+            test -s "dist/$f" || { echo "missing release file: $f"; exit 1; }
+          done
+
+          cat > notes.md <<'NOTES'
+          ### Downloads
+
+          | Platform | File |
+          | --- | --- |
+          | Windows (x64) | `OutOnParole-windows-x64.exe` |
+          | Linux (x64) | `OutOnParole-linux-x64.tar.gz` (`tar xzf`, then `./outonparole`) |
+          | macOS, Apple silicon | `OutOnParole-macos-arm64.tar.gz` |
+          | macOS, Intel | `OutOnParole-macos-x64.tar.gz` |
+
+          The macOS and Windows builds are not signed. If macOS refuses to open the game, run
+          `xattr -dr com.apple.quarantine outonparole` once in the folder (or right-click, Open).
+          Windows SmartScreen may ask for confirmation the first time too.
+
+          ### Changes
+          NOTES
+
+          gh release create "$TAG" \
+            dist/OutOnParole-windows-x64.exe \
+            dist/OutOnParole-linux-x64.tar.gz \
+            dist/OutOnParole-macos-arm64.tar.gz \
+            dist/OutOnParole-macos-x64.tar.gz \
+            dist/NOTICES.txt \
+            --target "$GITHUB_SHA" \
+            --title "Out on Parole $TAG" \
+            --notes-file notes.md \
+            --generate-notes \
+            --latest
