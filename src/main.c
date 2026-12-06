@@ -700,9 +700,16 @@ int main(int argc, char **argv)
         }
 
         BeginDrawing();
-        render_frame(GetScreenWidth(), GetScreenHeight());
-        debug_draw();
-        hud_draw(GetScreenWidth(), GetScreenHeight());
+        if (IsWindowMinimized() || GetScreenWidth() < 1 || GetScreenHeight() < 1) {
+            // Nothing is visible: do not render (a zero-sized window used to rebuild every render target and feed
+            // NaN into the projection) and do not spin, since swapping a minimized window need not wait for vsync.
+            // EndDrawing still polls events and times the frame, so the simulation clock stays right.
+            WaitTime(1.0 / 60.0);
+        } else {
+            render_frame(GetScreenWidth(), GetScreenHeight());
+            debug_draw();
+            hud_draw(GetScreenWidth(), GetScreenHeight());
+        }
         EndDrawing();
     }
 

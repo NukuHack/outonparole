@@ -14,6 +14,14 @@ Vector3 r_cam_right, r_cam_up;
 Vector3 r_sun_col, r_amb_col, r_fog_col;
 float r_night;
 
+// 8-bit sRGB to linear, the same curve the shaders used (pow 2.2), looked up instead of computed per draw
+static float srgb_lin[256];
+
+static void srgb_lin_init(void)
+{
+    for (int i = 0; i < 256; i++) srgb_lin[i] = powf(i / 255.0f, 2.2f);
+}
+
 #define SH_SIZE 4096
 int render_quality = 2;
 static int shadow_size = SH_SIZE;
@@ -135,7 +143,8 @@ static const char *VS_STATIC = GLSL(
     out vec3 vPos; out vec2 vUV; out vec3 vN; out vec4 vCol;
     flat out float vLayer; out float vSeed; flat out int vFlag;
     void main() {
-        vPos = aPos; vUV = aUV; vN = aN; vCol = aCol; vLayer = aLS.x; vSeed = aLS.y;
+        vPos = aPos; vUV = aUV; vN = aN; vLayer = aLS.x; vSeed = aLS.y;
+        vCol = vec4(pow(max(aCol.rgb, vec3(1e-4)), vec3(2.2)), aCol.a);   // linear, so the fragment shader need not convert
         vFlag = int(aCol.a * 255.0 + 0.5);
         gl_Position = uVP * vec4(aPos, 1.0);
         if ((vFlag & 32) != 0) gl_Position.z -= gl_Position.w * 3e-6;
@@ -159,6 +168,12 @@ static const char *FS_SHADOW_STATIC = GLSL(
     void main() {
         if ((vFlag & 2) != 0 && texture(uTex, vec3(vUV, vLayer)).a < 0.5) discard;
     });
+
+// opaque world casters: position only and no fragment shader, so the GPU can use its depth-only fast path
+static const char *VS_SHADOW_OPAQUE = GLSL(
+    layout(location = 0) in vec3 aPos;
+    uniform mat4 uVP;
+    void main() { gl_Position = uVP * vec4(aPos, 1.0); });
 
 static const char *VS_SHADOW_MESH = GLSL(
     layout(location = 0) in vec3 aPos;
@@ -308,9 +323,9 @@ static const char *FS_WORLD = GLSL(
         V /= dist;
         vec3 N = vN / max(length(vN), 0.0001);
         if (dot(N, V) < 0.0) N = -N;
-        vec3 alb = t.rgb * pow(max(vCol.rgb, vec3(1e-4)), vec3(2.2));
+        vec3 alb = t.rgb * vCol.rgb;
         if ((fl & 16) != 0) {
-            vec3 g = texture(uTex, vec3(vUV, float(L_GRASS))).rgb * pow(max(vCol.rgb, vec3(1e-4)), vec3(2.2));
+            vec3 g = texture(uTex, vec3(vUV, float(L_GRASS))).rgb * vCol.rgb;
             float dn = texture(uTex, vec3(vPos.xz * 0.045, float(L_DETAIL))).r;
             alb = mix(alb, g, smoothstep(0.42, 0.58, vSeed + (dn - 0.5) * 0.7));
         }
@@ -388,7 +403,7 @@ static const char *FS_GLASS = GLSL(
         vec3 r = sky_grad(reflect(-V, N));
         float a = 0.06 + 0.7 * f;
         vec3 spec = uLCol * pow(max(dot(reflect(-V, N), uLDir), 0.0), 200.0) * 0.4;
-        vec3 col = (r * (0.25 + f) + spec) * a + pow(max(vCol.rgb, vec3(1e-4)), vec3(2.2)) * 0.02;
+        vec3 col = (r * (0.25 + f) + spec) * a + vCol.rgb * 0.02;
         oCol = vec4(apply_fog(col, vPos), a);
     });
 
@@ -449,7 +464,7 @@ static const char *VS_MESH = GLSL(
     out vec3 vPos; out vec3 vN; out vec4 vCol; flat out float vMat;
     void main() {
         vec4 w = uModel * vec4(aPos, 1.0);
-        vPos = w.xyz; vN = mat3(uModel) * aN; vCol = aCol; vMat = aCol.a;
+        vPos = w.xyz; vN = mat3(uModel) * aN; vCol = vec4(pow(max(aCol.rgb, vec3(1e-4)), vec3(2.2)), aCol.a); vMat = aCol.a;
         gl_Position = uVP * w;
     });
 
@@ -479,7 +494,7 @@ static const char *FS_CAR = GLSL(
         vec3 V = normalize(uCam - vPos);
         vec3 N = normalize(vN);
         if (dot(N, V) < 0.0) N = -N;
-        vec3 base = pow(max(vCol.rgb, vec3(1e-4)), vec3(2.2));
+        vec3 base = vCol.rgb;   // linear from the vertex shader
         float lum = dot(base, vec3(0.333));
         vec3 alb = base, emis = vec3(0.0);
         float refl = 0.02, spec = 0.0, rough = 40.0;
@@ -487,7 +502,7 @@ static const char *FS_CAR = GLSL(
         float fr = 0.04 + 0.96 * pow(clamp(1.0 - nv, 0.0, 1.0), 5.0);
         if (m >= 224) {
             // Linear paint reflectance leaves room for highlights on light colors.
-            vec3 paint = pow(max(uTint.rgb, vec3(0.0)), vec3(2.2));
+            vec3 paint = uTint.rgb;   // uTint.rgb is linear, see draw_mesh
             alb = (0.016 + 0.57 * paint) * mix(0.46, 1.0, sqrt(lum));
             refl = 0.026 + fr * 0.42;
             spec = 0.68;
@@ -530,7 +545,7 @@ static const char *FS_PROP = GLSL(
         vec3 V = normalize(uCam - vPos);
         vec3 N = normalize(vN);
         if (dot(N, V) < 0.0) N = -N;
-        vec3 alb = pow(max(vCol.rgb, vec3(1e-4)), vec3(2.2)) * pow(max(uTint.rgb, vec3(1e-4)), vec3(2.2));
+        vec3 alb = vCol.rgb * uTint.rgb;
         float ndl = max(dot(N, uLDir), 0.0);
         float sh = ndl > 0.0 ? shadow_at(vPos, N, ndl) : 1.0;
         vec3 amb = mix(uGnd, uSky, N.y * 0.5 + 0.5);
@@ -588,10 +603,12 @@ static const char *FS_SKY = GLSL(
             vec2 p = d.xz / (d.y + 0.2) * 1.4 + vec2(uTime * 0.01, uTime * 0.004);
             float n = fbm(p);
             float cover = smoothstep(0.5, 0.78, n) * smoothstep(0.01, 0.2, d.y);
-            float n2 = fbm(p + uLDir.xz * 0.12);
-            float lit = clamp((n - n2) * 3.5 + 0.55, 0.0, 1.0);
-            vec3 cl = mix(uTop * 0.8 + uHor * 0.35, uSunGlow * 1.3 + uTop * 0.7 + uHor * 0.3, lit);
-            c = mix(c, cl, cover * 0.92);
+            if (cover > 0.0) {   // clear sky (about half the pixels): skip the second noise lookup and the shading
+                float n2 = fbm(p + uLDir.xz * 0.12);
+                float lit = clamp((n - n2) * 3.5 + 0.55, 0.0, 1.0);
+                vec3 cl = mix(uTop * 0.8 + uHor * 0.35, uSunGlow * 1.3 + uTop * 0.7 + uHor * 0.3, lit);
+                c = mix(c, cl, cover * 0.92);
+            }
         }
         oCol = vec4(c, 1.0);
     });
@@ -688,7 +705,7 @@ static const char *FS_FXAA = GLSL(
 // ---------------------------------------------------------------- state
 
 static Prog pr_world, pr_glass, pr_water, pr_car, pr_prop, pr_char, pr_sky;
-static Prog pr_shw, pr_shmesh, pr_shskin;
+static Prog pr_shw, pr_shw_opaque, pr_shmesh, pr_shskin;
 static Prog pr_bright, pr_down, pr_up, pr_compose, pr_fxaa;
 
 static GLuint vao_empty;
@@ -863,6 +880,7 @@ static void make_shadow_map(void)
 
 void render_init(void)
 {
+    srgb_lin_init();
     int n = snprintf(prelude, sizeof prelude,
         "#version 330 core\nconst int LIGHT_GRID = %d;\nconst int L_PALM = %d, L_LEAF = %d, L_GRASS = %d, L_DETAIL = %d, L_SAND = %d, L_ASPHALT = %d, L_SIDEWALK = %d, L_QUAY = %d;\n",
         LIGHT_GRID, L_PALM, L_LEAF, L_GRASS, L_DETAIL, L_SAND, L_ASPHALT, L_SIDEWALK, L_QUAY);
@@ -887,7 +905,8 @@ void render_init(void)
     pr_prop = prog_make(VS_MESH, fs_prop);
     pr_char = prog_make(VS_SKIN, fs_char);
     pr_sky = prog_make(VS_SKY, fs_sky);
-    pr_shw = prog_make(VS_SHADOW_STATIC, FS_SHADOW_STATIC);
+    pr_shw = prog_make(VS_SHADOW_STATIC, FS_SHADOW_STATIC);   // alpha-tested casters: leaves, fences
+    pr_shw_opaque = prog_make(VS_SHADOW_OPAQUE, FS_EMPTY);
     pr_shmesh = prog_make(VS_SHADOW_MESH, FS_EMPTY);
     pr_shskin = prog_make(VS_SHADOW_SKIN, FS_EMPTY);
     pr_bright = prog_make(VS_FULL, FS_BRIGHT);
@@ -1191,9 +1210,11 @@ void render_frame(int w, int h)
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(2.0f, 4.0f);
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-        use(&pr_shw);
         world_cull(S.lvp, center, render_quality == 2 ? SH_HALF * 1.6f : 88);
-        world_draw_part(GEO_SOLID);
+        use(&pr_shw_opaque);
+        world_draw_shadow(0);
+        use(&pr_shw);
+        world_draw_shadow(1);
         cars_draw(PASS_SHADOW);
         peds_draw(PASS_SHADOW);
         cops_draw(PASS_SHADOW);
@@ -1262,6 +1283,7 @@ void render_frame(int w, int h)
     if (getenv("OOP_BENCH")) {
         glFinish();
         bench_t = GetTime() - t_start;
+        fprintf(stderr, "bench_frame %d %.3f\n", bench_n, bench_t * 1000);
         if (bench_n++ > 5) bench_sum += bench_t;
         if (bench_n == 5 + atoi(getenv("OOP_BENCH"))) fprintf(stderr, "frame time %.2f ms over %d frames\n", bench_sum / (bench_n - 6) * 1000, bench_n - 6);
     }
@@ -1288,13 +1310,16 @@ void draw_mesh(Mesh m, Matrix xf, Color tint, int mat)
     Prog *p = cur_pass == PASS_SHADOW ? &pr_shmesh : mat == MAT_CAR ? &pr_car : &pr_prop;
     use(p);
     set_model(p, xf);
-    if (cur_pass == PASS_MAIN) glUniform4f(p->u[U_TINT], tint.r / 255.0f, tint.g / 255.0f, tint.b / 255.0f, tint.a / 255.0f);
+    // rgb goes to the shader already linear; alpha carries the car's light flags and stays as it is
+    if (cur_pass == PASS_MAIN) glUniform4f(p->u[U_TINT], srgb_lin[tint.r], srgb_lin[tint.g], srgb_lin[tint.b], tint.a / 255.0f);
     draw_vao(m);
 }
 
-void draw_char(Mesh m, Matrix xf, const Matrix *bones, const Color *pal)
+// A character is its body and (optionally) its hair, skinned with the same bones. The bones and palette are
+// uploaded once for both meshes; before, each mesh uploaded its own copy of all 32 matrices.
+void draw_char2(Mesh m, Mesh extra, Matrix xf, const Matrix *bones, const Color *pal)
 {
-    if (!m.vaoId) return;
+    if (!m.vaoId && !extra.vaoId) return;
     Prog *p = cur_pass == PASS_SHADOW ? &pr_shskin : &pr_char;
     use(p);
     set_model(p, xf);
@@ -1305,11 +1330,17 @@ void draw_char(Mesh m, Matrix xf, const Matrix *bones, const Color *pal)
     if (cur_pass == PASS_MAIN) {
         float c[18];
         for (int i = 0; i < 6; i++) {
-            c[i * 3 + 0] = powf(pal[i].r / 255.0f, 2.2f);
-            c[i * 3 + 1] = powf(pal[i].g / 255.0f, 2.2f);
-            c[i * 3 + 2] = powf(pal[i].b / 255.0f, 2.2f);
+            c[i * 3 + 0] = srgb_lin[pal[i].r];
+            c[i * 3 + 1] = srgb_lin[pal[i].g];
+            c[i * 3 + 2] = srgb_lin[pal[i].b];
         }
         glUniform3fv(p->u[U_PAL], 6, c);
     }
-    draw_vao(m);
+    if (m.vaoId) draw_vao(m);
+    if (extra.vaoId) draw_vao(extra);
+}
+
+void draw_char(Mesh m, Matrix xf, const Matrix *bones, const Color *pal)
+{
+    draw_char2(m, (Mesh){ 0 }, xf, bones, pal);
 }

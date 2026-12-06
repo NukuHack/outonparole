@@ -45,6 +45,7 @@ extern Vector2 layer_cells[L_COUNT];
 void world_cull(Matrix vp, Vector3 center, float radius);
 bool world_sphere_visible(Vector3 center, float radius);
 void world_draw_part(int part);
+void world_draw_shadow(int cutout);   // solid casters for the shadow pass: 0 = opaque (no fragment shader), 1 = alpha-tested
 void world_frame(void);
 const Vector4 *render_lamps(int *count);
 int  world_lamps(Vector3 near, Vector4 *out, int max);

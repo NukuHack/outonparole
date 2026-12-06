@@ -3043,9 +3043,11 @@ bool world_ray(Vector3 o, Vector3 dir, float maxd, Hit *h)
 
 // ---------------------------------------------------------------- upload and draw
 
-typedef struct { Vector3 mn, mx; int first[GEO_PARTS], count[GEO_PARTS]; } Chunk;
+// sh_* index the extra shadow index buffer: per chunk, the opaque solid triangles first and then the alpha-tested ones
+typedef struct { Vector3 mn, mx; int first[GEO_PARTS], count[GEO_PARTS]; int sh_first, sh_open, sh_cut; } Chunk;
 static Chunk chunks[CHN * CHN];
 static GLuint vaos[GEO_PARTS], vbos[GEO_PARTS], ebos[GEO_PARTS];
+static GLuint vao_shadow, ebo_shadow;   // same vertices as the solid part, indices regrouped for the shadow pass
 
 static void upload(void)
 {
@@ -3056,7 +3058,8 @@ static void upload(void)
         for (int c = 0; c < CHN * CHN; c++) { nv += bufs[c * GEO_PARTS + part].nv; ni += bufs[c * GEO_PARTS + part].ni; }
         Vtx *V = malloc((size_t)(nv + 1) * sizeof(Vtx));
         uint32_t *I = malloc((size_t)(ni + 1) * sizeof(uint32_t));
-        long vb = 0, ib = 0;
+        uint32_t *Is = part == GEO_SOLID ? malloc((size_t)(ni + 1) * sizeof(uint32_t)) : NULL;
+        long vb = 0, ib = 0, sb = 0;
         for (int c = 0; c < CHN * CHN; c++) {
             Buf *b = &bufs[c * GEO_PARTS + part];
             chunks[c].first[part] = (int)ib;
@@ -3069,6 +3072,22 @@ static void upload(void)
             }
             memcpy(V + vb, b->v, (size_t)b->nv * sizeof(Vtx));
             for (int k = 0; k < b->ni; k++) I[ib + k] = b->i[k] + (uint32_t)vb;
+            if (Is) {
+                // Shadow casters: opaque triangles need no fragment shader at all, so they go first and are drawn
+                // depth-only; only the alpha-tested ones (leaves, fences) pay for the texture lookup.
+                chunks[c].sh_first = (int)sb;
+                for (int pass = 0; pass < 2; pass++) {
+                    for (int k = 0; k + 2 < b->ni; k += 3) {
+                        uint8_t fl = b->v[b->i[k]].c[3] | b->v[b->i[k + 1]].c[3] | b->v[b->i[k + 2]].c[3];
+                        if (((fl & F_CUT) != 0) != (pass == 1)) continue;
+                        Is[sb++] = b->i[k] + (uint32_t)vb;
+                        Is[sb++] = b->i[k + 1] + (uint32_t)vb;
+                        Is[sb++] = b->i[k + 2] + (uint32_t)vb;
+                    }
+                    if (pass == 0) chunks[c].sh_open = (int)(sb - chunks[c].sh_first);
+                }
+                chunks[c].sh_cut = (int)(sb - chunks[c].sh_first) - chunks[c].sh_open;
+            }
             vb += b->nv; ib += b->ni;
             free(b->v); free(b->i);
         }
@@ -3088,6 +3107,22 @@ static void upload(void)
         glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)28);
         for (int a = 0; a < 6; a++) if (a != 4) glEnableVertexAttribArray(a);
         glBindVertexArray(0);
+        if (Is) {
+            glGenVertexArrays(1, &vao_shadow);
+            glGenBuffers(1, &ebo_shadow);
+            glBindVertexArray(vao_shadow);
+            glBindBuffer(GL_ARRAY_BUFFER, vbos[part]);
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo_shadow);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, sb * 4L, Is, GL_STATIC_DRAW);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)0);
+            glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)12);
+            glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(Vtx), (void *)24);
+            glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(Vtx), (void *)28);
+            glEnableVertexAttribArray(0); glEnableVertexAttribArray(1);
+            glEnableVertexAttribArray(3); glEnableVertexAttribArray(5);
+            glBindVertexArray(0);
+            free(Is);
+        }
         free(V); free(I);
     }
     fprintf(stderr, "city: %ld vertices, %ld triangles, %d boxes, %d lanes, %d walk nodes, %d shops\n",
@@ -3097,7 +3132,8 @@ static void upload(void)
 static float planes[6][4];
 static Vector3 cull_c;
 static float cull_r;
-static unsigned short visible_chunks[CHN * CHN];
+static unsigned short visible_chunks[CHN * CHN];   // in chunk order: blended parts (water, glass) keep this order
+static unsigned short opaque_chunks[CHN * CHN];    // the same chunks nearest first, for the opaque parts
 static int nvisible;
 static bool chunk_visible(const Chunk *c);
 
@@ -3119,6 +3155,30 @@ void world_cull(Matrix m, Vector3 center, float radius)
     nvisible = 0;
     for (int i = 0; i < CHN * CHN; i++)
         if (chunk_visible(&chunks[i])) visible_chunks[nvisible++] = (unsigned short)i;
+    // Camera pass (no radius limit): draw near chunks first, so the GPU's early depth test can reject the pixels of
+    // distant chunks that are hidden behind them before their (expensive) fragment shader runs. Ties are broken
+    // by chunk index so the order is the same on every platform. Only the opaque parts use this order: blended
+    // geometry (water, glass) must keep its original order or the result changes. The shadow pass does not need it.
+    memcpy(opaque_chunks, visible_chunks, nvisible * sizeof *visible_chunks);
+    if (cull_r >= 1e8f && nvisible > 1) {
+        typedef struct { float d; unsigned short i; } Key;
+        Key keys[CHN * CHN];
+        for (int k = 0; k < nvisible; k++) {
+            const Chunk *c = &chunks[visible_chunks[k]];
+            float dx = fmaxf(fmaxf(c->mn.x - cull_c.x, cull_c.x - c->mx.x), 0);
+            float dy = fmaxf(fmaxf(c->mn.y - cull_c.y, cull_c.y - c->mx.y), 0);
+            float dz = fmaxf(fmaxf(c->mn.z - cull_c.z, cull_c.z - c->mx.z), 0);
+            keys[k] = (Key){ dx * dx + dy * dy + dz * dz, visible_chunks[k] };
+        }
+        // insertion sort: the list is short and mostly ordered from frame to frame
+        for (int k = 1; k < nvisible; k++) {
+            Key t = keys[k];
+            int j = k - 1;
+            while (j >= 0 && (keys[j].d > t.d || (keys[j].d == t.d && keys[j].i > t.i))) { keys[j + 1] = keys[j]; j--; }
+            keys[j + 1] = t;
+        }
+        for (int k = 0; k < nvisible; k++) opaque_chunks[k] = keys[k].i;
+    }
 }
 
 bool world_sphere_visible(Vector3 center, float radius)
@@ -3149,8 +3209,9 @@ void world_draw_part(int part)
     static GLsizei counts[CHN * CHN];
     static const void *offs[CHN * CHN];
     int n = 0;
+    const unsigned short *order = part == GEO_GROUND || part == GEO_SOLID ? opaque_chunks : visible_chunks;
     for (int i = 0; i < nvisible; i++) {
-        int c = visible_chunks[i];
+        int c = order[i];
         if (!chunks[c].count[part]) continue;
         counts[n] = chunks[c].count[part];
         offs[n] = (const void *)((uintptr_t)chunks[c].first[part] * 4);
@@ -3158,6 +3219,27 @@ void world_draw_part(int part)
     }
     if (!n) return;
     glBindVertexArray(vaos[part]);
+    glMultiDrawElements(GL_TRIANGLES, counts, GL_UNSIGNED_INT, offs, n);
+    glBindVertexArray(0);
+}
+
+// Shadow pass casters from the solid part. cutout 0: the opaque triangles (use a program without a fragment shader);
+// cutout 1: the alpha-tested ones. Together they are exactly the triangles world_draw_part(GEO_SOLID) draws.
+void world_draw_shadow(int cutout)
+{
+    static GLsizei counts[CHN * CHN];
+    static const void *offs[CHN * CHN];
+    int n = 0;
+    for (int i = 0; i < nvisible; i++) {
+        const Chunk *c = &chunks[visible_chunks[i]];
+        int count = cutout ? c->sh_cut : c->sh_open;
+        if (!count) continue;
+        counts[n] = count;
+        offs[n] = (const void *)((uintptr_t)(c->sh_first + (cutout ? c->sh_open : 0)) * 4);
+        n++;
+    }
+    if (!n) return;
+    glBindVertexArray(vao_shadow);
     glMultiDrawElements(GL_TRIANGLES, counts, GL_UNSIGNED_INT, offs, n);
     glBindVertexArray(0);
 }

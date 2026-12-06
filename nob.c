@@ -343,6 +343,9 @@ static void flags_common(Nob_Cmd *cmd)
     nob_cmd_append(cmd, cc, "-std=gnu11");
     if (release_build) nob_cmd_append(cmd, "-O2", "-DRELEASE", "-w");
     else nob_cmd_append(cmd, "-O2", "-g", "-w");
+    // Linux release: one section per function and variable, so the linker can drop what nothing uses (--gc-sections
+    // below), about 18% off the executable. Measured the other way round on MinGW (the .exe grew 4x), so only here.
+    if (release_build && target == OS_LINUX) nob_cmd_append(cmd, "-ffunction-sections", "-fdata-sections");
     nob_cmd_append(cmd, "-I" RL_SRC, "-Iraw/miniaudio", "-Isrc");
 }
 
@@ -418,6 +421,7 @@ static void link_flags(Nob_Cmd *cmd)
         nob_cmd_append(cmd, "-static", "-lopengl32", "-lgdi32", "-lwinmm", "-lshell32", "-lws2_32", "-lole32");
         if (release_build) nob_cmd_append(cmd, "-mwindows");
     }
+    if (release_build && target == OS_LINUX) nob_cmd_append(cmd, "-Wl,--gc-sections");
     if (release_build && target != OS_MAC) nob_cmd_append(cmd, "-s");
 }
 

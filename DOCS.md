@@ -186,3 +186,18 @@ simulation step per frame. These describe those routes and settings only; weaker
 
 Daytime scenes at 1080p stayed around 152 to 158 FPS in 2.2, so the gain there came from the night lighting. The full tables
 (1% and 0.1% lows, GPU milliseconds, draw counts) are in this repository's history under `docs/`.
+
+### Measuring a change
+
+`OOP_BENCH=N` prints the render time of every frame (`bench_frame INDEX MS`, after a `glFinish`) and the average over N frames
+when the game renders from a script. A repeatable setup that needs no GPU or display: scripted camera positions, one `shot` per
+view, run under `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=1`, then compare the screenshots of two builds pixel by
+pixel. Software GL is a proxy (it exaggerates fill-rate work such as shadow rasterisation), so confirm GPU-side changes on real
+hardware too. A change that must not alter the image should come out at 60 dB PSNR or better.
+
+### Where the frame goes
+
+In that setup the shadow pass and the main world pass are about 95% of the frame; characters, cars, sky, water and post processing
+are a few percent each, and the simulation costs about 0.15 ms per tick. Shadow casters are drawn in two steps: opaque triangles
+with a depth-only program (no fragment shader), then only the alpha-tested ones (leaves, fences) with the texture lookup.
+

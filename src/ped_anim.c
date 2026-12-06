@@ -475,8 +475,7 @@ static void draw_peers(float maxd)
         static const Color tees[] = {{88,159,216,255}, {95,181,147,255}, {207,142,77,255}, {177,124,200,255}};
         pal[R_SHIRT] = tees[i % 4];
         Matrix xf = MatrixMultiply(MatrixRotateY(yaw), MatrixTranslate(pos.x, pos.y, pos.z));
-        draw_char(body_mesh[p->body], xf, bones, pal);
-        if (p->hair >= 0) draw_char(hair_mesh[p->hair], xf, bones, pal);
+        draw_char2(body_mesh[p->body], p->hair >= 0 ? hair_mesh[p->hair] : (Mesh){ 0 }, xf, bones, pal);
     }
 }
 
@@ -494,8 +493,7 @@ void peds_draw(int pass)
         if (dist2 > maxd * maxd) continue;
         if (!world_sphere_visible(p->pos, 3.0f)) continue;
         if (p->state == PS_IN_CAR && p->car >= 0 && cars[p->car].used) continue;
-        draw_char(body_mesh[p->body], v->xf, v->bones, p->pal);
-        if (p->hair >= 0) draw_char(hair_mesh[p->hair], v->xf, v->bones, p->pal);
+        draw_char2(body_mesh[p->body], p->hair >= 0 ? hair_mesh[p->hair] : (Mesh){ 0 }, v->xf, v->bones, p->pal);
         if (p->weapon != W_FIST && p->state != PS_IN_CAR && gun_mesh[p->weapon].vaoId) {
             Matrix hand = MatrixMultiply(MatrixInvert(skel.inv_bind[skel.hand_r]), v->bones[skel.hand_r]);
             draw_mesh(gun_mesh[p->weapon], MatrixMultiply(MatrixMultiply(grip, hand), v->xf), WHITE, MAT_PROP);
