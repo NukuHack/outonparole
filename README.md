@@ -1,34 +1,29 @@
 # Out on Parole
 
-**A GTA-inspired open-world game under 1.5 MB.**
+**A GTA-inspired open-world game, built in C.**
 
 Built in C with raylib. Explore the city on foot or by car, play story missions, pick up taxi fares, and follow a route to your objective or to a waypoint you place.
 
-![The waterfront in daylight](docs/screenshots/coast.webp)
+![The waterfront in daylight](assets/screenshots/coast.webp)
 
 ## Launch
 
-Download the executable for your system from [GitHub Releases](https://github.com/AHCITY/outonparole/releases). On Windows, run the `.exe`. On Linux x64, run `chmod +x OutOnParole-linux-x64` and then `./OutOnParole-linux-x64` from a graphical session. Required game assets are embedded. The [build instructions](docs/build.md) cover Windows, Linux, and macOS.
+Download the executable for your system from [GitHub Releases](https://github.com/AHCITY/outonparole/releases). On Windows, run the `.exe`. On Linux x64, run `chmod +x OutOnParole-linux-x64` and then `./OutOnParole-linux-x64` from a graphical session. Required game assets are embedded.
 
-### Linux from a fresh clone (native, no Docker)
+### Build from source (Windows, Linux, macOS)
 
-    mkdir -p build && cc -o build/build-linux tools/build-linux.c && build/build-linux --run
+All you need is a C compiler. The first run also uses `git` to fetch raylib and miniaudio into `raw/`.
 
-See [build instructions](docs/build.md) for the dependency list and options.
+    cc -o nob nob.c
+    ./nob
 
-### macOS from a fresh clone (development build)
+That builds the game and starts it. Later runs only recompile what changed. On Linux, install the X11 and OpenGL
+development headers first (the package names are in the [build instructions](DOCS.md#building)). The game starts with simple
+box models for cars, people and guns. `--models=web` or `--models=blender` give the real ones.
+Options such as `--models=web` (real models, needs `curl`), `--models=blender` and `--best` (use LZMA and ffmpeg if installed)
+are listed with what each needs in [DOCS.md](DOCS.md#building), along with `./nob release` and `./nob windows`.
 
-    brew install raylib ffmpeg-full xz
-    make
-    ./outonparole
-
-`ffmpeg-full` is needed because Homebrew's plain `ffmpeg` has no libvorbis encoder. On the first run `make`
-clones the raylib source matching the Homebrew version into `raw/raylib`. Without the model packs in `raw/`
-(and Blender), `tools/mk/pack.c` builds simple box models instead, so the game builds and runs
-with placeholder cars, people, guns and helicopter. `make deps` lists anything that is missing.
-
-
-Choose **New Game** to start at the police station. To create a checkpoint, use **Pause â†’ Save Game**. **Continue** restores saved progress and applies any outstanding hospital or arrest recovery. Graphics and audio settings are saved separately.
+Choose **New Game** to start at the police station. To create a checkpoint, use **Pause → Save Game**. **Continue** restores saved progress and applies any outstanding hospital or arrest recovery. Graphics and audio settings are saved separately.
 
 Look for the garage icon near the police station. Stop nearby and press **G**, then use the arrows and **Enter** to store or retrieve a car. Each save has its own two slots, including vehicle condition, paint, and headlight setting. Double-click the garage icon on the full map for directions.
 
@@ -57,18 +52,18 @@ Up to eight players can cruise the same city. One player chooses **Multiplayer �
 
 Traffic and time of day come from the host. Everyone can walk or drive in the same city. Press **F3** to park a personal car nearby. Use **Pause → Save Game** to save your multiplayer checkpoint and garage on your own device. Solo and multiplayer checkpoints are separate. The city keeps running while a player has a menu open.
 
-Friends on a different internet connection can join a reachable host by address. If the host is behind CGNAT or cannot accept inbound connections, both players can connect to the [private UDP relay](docs/relay.md) using one invite. Relay play requires a reachable server. The game includes the relay software in the source repository.
+Friends on a different internet connection can join a reachable host by address. If the host is behind CGNAT or cannot accept inbound connections, both players can connect to the [private UDP relay](DOCS.md#private-relay) using one invite. Relay play requires a reachable server. The game includes the relay software in the source repository.
 
 Story progress, local jobs and garage inventory belong to each player. The shared session is for free roam, with independent missions and local damage.
 
-See the [v2.3 release notes](docs/v2.3.0.md), [v2.2 changes](docs/v2.2.0.md), and [1080p benchmarks](docs/performance-v2.2.md).
+See the [release notes](DOCS.md#release-notes) and [benchmarks](DOCS.md#performance).
 
 ## Screenshots
 
 | On foot | Driving |
 | --- | --- |
-| ![Walking downtown with the HUD visible](docs/screenshots/on-foot.webp) | ![Driving past Pawn Kings with the HUD visible](docs/screenshots/driving.webp) |
-| ![Traffic with the HUD hidden](docs/screenshots/vehicle-clear.webp) | ![Downtown under warm streetlights](docs/screenshots/night-street.webp) |
+| ![Walking downtown with the HUD visible](assets/screenshots/on-foot.webp) | ![Driving past Pawn Kings with the HUD visible](assets/screenshots/driving.webp) |
+| ![Traffic with the HUD hidden](assets/screenshots/vehicle-clear.webp) | ![Downtown under warm streetlights](assets/screenshots/night-street.webp) |
 
 ## Credits
 
@@ -76,6 +71,6 @@ Original game and engine by [shaydex-codes](https://github.com/shaydex-codes/out
 
 - Quaternius created the characters, animations, and guns (CC0).
 - comrade1280 created the [Generic Passenger Car Pack](https://sketchfab.com/3d-models/20f9af9b8a404d5cb022ac6fe87f21f5). The original project simplified and recolored the cars. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-- kazuma created the police helicopter model via Poly Pizza (CC0).
+- Police [helicopter: kazuma, Poly Pizza](https://poly.pizza/m/EQJ2MECUbx) (CC0)
 - Sound effects come from Kenney and OpenGameArt contributors Tabasco (Vincent Sevedge), kurt, rubberduck, StarNinjas, Joth, TinyWorlds, Till Behrend, Nocturnal_Vanguard, and WuxiaScrub (CC0). Engines, sirens, and ambience are synthesized.
 - The v2.0 release icon adapts the [Tabler car icon](https://github.com/tabler/tabler-icons/blob/main/icons/outline/car.svg). [MIT license](assets/LICENSE-Tabler.txt)

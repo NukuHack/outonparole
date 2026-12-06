@@ -5,10 +5,12 @@ runs/
 *.inp
 .DS_Store
 .vscode/
-outonparole
+/nob
+/outonparole
 *.dSYM/
 *.exe
 dist/
 sessions/
 builds/
 __pycache__/
+*.patch

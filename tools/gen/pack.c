@@ -1,14 +1,14 @@
-// writes build/assets.c, the model pack src/pack.c reads (five sections, one lzma stream).
-//   mk pack --placeholder              simple box models, so the game builds without Blender or the source packs
-//   mk pack --from-web-wasm FILE.wasm  the verified browser build's embedded pack, unchanged
-// either takes --out FILE (default build/assets.c)
+// writes build/assets.c: the model pack src/pack.c reads (five sections, stored or lzma-packed).
+// box models, so the game builds without Blender or any model source packs.
+// the real models come from the Blender step (./nob models), which writes the same file.
 #include "common.h"
 #include "meshenc.h"
-#include "mk.h"
+#include "gen.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
 
 #ifndef WASM_SHA256
 #define WASM_SHA256 "cfca2044b58ad407ba9753684e9a5bdea3de090aed38953cdf617c6674a76f10"
@@ -389,45 +389,54 @@ static void sha256_hex(const unsigned char *d, size_t n, char hex[65])
     for (int k = 0; k < 8; k++) snprintf(hex + k * 8, 9, "%08x", s.h[k]);
 }
 
-int cmd_pack(int argc, char **argv)
+// gen import-wasm FILE.wasm [--out FILE]: the verified browser build embeds the same five-section lzma pack src/pack.c reads
+int cmd_import_wasm(int argc, char **argv)
 {
-    const char *out = "build/assets.c", *wasm = NULL;
-    int placeholder = 0;
+    if (argc < 1) die("usage: gen import-wasm FILE.wasm [--out FILE]");
+    const char *out = argc >= 3 && !strcmp(argv[1], "--out") ? argv[2] : "build/assets.c";
+    size_t n;
+    unsigned char *data = slurp(argv[0], &n);
+    char hex[65];
+    sha256_hex(data, n, hex);
+    if (strcmp(hex, WASM_SHA256)) die("%s does not match the verified browser build (sha256 %s)", argv[0], hex);
+    size_t from = WASM_PACK_FROM < n ? WASM_PACK_FROM : n, to = WASM_PACK_TO < n ? WASM_PACK_TO : n;
+    write_c_array(out, data + from, to - from, "tools/gen (import-wasm)");
+    printf("imported %llu packed model bytes from %s\n", (unsigned long long)(to - from), argv[0]);
+    return 0;
+}
+
+int cmd_placeholders(int argc, char **argv)
+{
+    const char *out = "build/assets.c";
+    int lzma = 0;
     for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--placeholder")) placeholder = 1;
-        else if (!strcmp(argv[i], "--from-web-wasm") && i + 1 < argc) wasm = argv[++i];
+        if (!strcmp(argv[i], "--lzma")) lzma = 1;
         else if (!strcmp(argv[i], "--out") && i + 1 < argc) out = argv[++i];
-        else die("usage: mk pack (--placeholder | --from-web-wasm FILE.wasm) [--out FILE]");
+        else die("usage: gen placeholders [--lzma] [--out FILE]");
     }
-    if (placeholder == (wasm != NULL)) die("usage: mk pack (--placeholder | --from-web-wasm FILE.wasm) [--out FILE]");
-
-    if (wasm) {
-        // the public browser build contains the same five-section format read by src/pack.c
-        size_t n;
-        unsigned char *data = slurp(wasm, &n);
-        char hex[65];
-        sha256_hex(data, n, hex);
-        if (strcmp(hex, WASM_SHA256)) die("The WebAssembly file does not match the verified browser build.");
-        size_t from = WASM_PACK_FROM < n ? WASM_PACK_FROM : n, to = WASM_PACK_TO < n ? WASM_PACK_TO : n;
-        printf("Imported %llu packed model bytes from %s.\n", (unsigned long long)(to - from), wasm);
-        write_c_array(out, data + from, to - from, "tools/mk (pack --from-web-wasm)");
-        return 0;
-    }
-
+#ifndef HAVE_LZMA
+    if (lzma) die("this gen was built without liblzma (./nob --pack=lzma builds it with)");
+#endif
     Str sec[5] = { { 0 } };
     cars_section(&sec[0]);
     chars_section(&sec[1]);
     guns_section(&sec[2]);
     for (int i = 0; i < 22; i++) clip_blob(&sec[3], CLIPS[i]);
     heli_section(&sec[4]);
-    Str raw = { 0 }, blob = { 0 };
-    for (int i = 0; i < 5; i++) str_put(&raw, sec[i].p, sec[i].len);
-    put_u32(&blob, 5);
+    Str blob = { 0 };
+    put_u32(&blob, lzma ? 5 : 5u | 0x80000000u);   // top bit: sections stored as they are
     for (int i = 0; i < 5; i++) put_u32(&blob, (uint32_t)sec[i].len);
-    unsigned char *z;
-    size_t zn = lz_pack((const unsigned char *)raw.p, raw.len, LC, 1u << 22, &z);
-    str_put(&blob, z, zn);
-    write_c_array(out, (const unsigned char *)blob.p, blob.len, "tools/mk (pack --placeholder)");
-    printf("placeholder assets: raw %llu packed %llu bytes\n", (unsigned long long)raw.len, (unsigned long long)blob.len);
+    Str raw = { 0 };
+    for (int i = 0; i < 5; i++) str_put(&raw, sec[i].p, sec[i].len);
+#ifdef HAVE_LZMA
+    if (lzma) {
+        unsigned char *z;
+        size_t zn = lz_pack((const unsigned char *)raw.p, raw.len, LC, 1u << 22, &z);
+        str_put(&blob, z, zn);
+    } else
+#endif
+        str_put(&blob, raw.p, raw.len);
+    write_c_array(out, (const unsigned char *)blob.p, blob.len, "tools/gen (placeholders)");
+    printf("placeholder models: raw %llu, packed %llu bytes%s\n", (unsigned long long)raw.len, (unsigned long long)blob.len, lzma ? " (lzma)" : "");
     return 0;
 }

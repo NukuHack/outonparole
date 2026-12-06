@@ -1,4 +1,4 @@
-# blender -b --python tools/prep_cars.py   ->  build/cars.npz
+# blender -b --python tools/blender/prep_cars.py   ->  build/cars.npz
 import bpy, bmesh, sys, os
 import numpy as np
 from mathutils import Vector
@@ -7,8 +7,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import bl
 
-SRC = os.path.abspath(os.path.expanduser(os.environ.get('CAR_MODELS', os.path.join(here, '..', 'raw', 'cars'))))
-OUT = os.path.join(here, '..', 'build', 'cars.npz')
+SRC = os.path.abspath(os.path.expanduser(os.environ.get('CAR_MODELS', os.path.join(here, '..', '..', 'raw', 'cars'))))
+OUT = os.path.join(here, '..', '..', 'build', 'cars.npz')
 NAMES = ['sedan', 'compact', 'hatchback', 'minivan', 'pickup', 'suv', 'wagon', 'offroad']
 SCALE = 1.06
 BODY_TRIS, GLASS_TRIS, OPTIC_TRIS = 1850, 110, 140

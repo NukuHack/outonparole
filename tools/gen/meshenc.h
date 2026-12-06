@@ -1,5 +1,5 @@
 // the mesh codec behind src/pack.c's loader: quantised positions, normals, colours / skin weights and a
-// delta-coded index list, every array split into low and high byte planes so lzma sees runs.
+// delta-coded index list, every array split into low and high byte planes .
 #ifndef MK_MESHENC_H
 #define MK_MESHENC_H
 #include "common.h"

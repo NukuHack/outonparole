@@ -327,20 +327,29 @@ void lzma_unpack(const unsigned char *in, unsigned char *out, int n)
 
 static unsigned rd32(const unsigned char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (unsigned)p[3] << 24; }
 
+// blob layout: u32 section count (top bit set: the sections follow as they are, otherwise as one lzma stream),
+// one u32 size per section, then the data. the browser build's pack is the lzma kind
 void assets_load(void)
 {
     // sections must be read in dependency order: chars (skeleton) before clips
     static void (*const read[])(Rd *) = { rd_cars, rd_chars, rd_guns, rd_clips, rd_heli };
-    int nsec = rd32(assets_blob), total = 0;
+    unsigned head = rd32(assets_blob);
+    int stored = head >> 31, nsec = head & 0x7fffffff, total = 0;
     for (int s = 0; s < nsec; s++) total += rd32(assets_blob + 4 + s * 4);
-    unsigned char *raw = MemAlloc(total), *at = raw;
-    lzma_unpack(assets_blob + 4 + nsec * 4, raw, total);
+    const unsigned char *body = assets_blob + 4 + nsec * 4;
+    unsigned char *raw = NULL;
+    if (!stored) {
+        raw = MemAlloc(total);
+        lzma_unpack(body, raw, total);
+        body = raw;
+    }
+    const unsigned char *at = body;
     for (int s = 0; s < nsec; s++) {
-        Rd r = { at };
+        Rd r = { (unsigned char *)at };
         read[s](&r);
         at += rd32(assets_blob + 4 + s * 4);
     }
-    MemFree(raw);
+    if (raw) MemFree(raw);
 }
 
 void pose_sample(const Clip *c, float t, Quaternion *rot, Vector3 *hips)

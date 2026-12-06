@@ -1,4 +1,4 @@
-# blender -b --python tools/prep_guns.py   ->  build/guns.npz   (Quaternius Ultimate Gun Pack, CC0, unzipped under raw/guns)
+# blender -b --python tools/blender/prep_guns.py   ->  build/guns.npz   (Quaternius Ultimate Gun Pack, CC0, unzipped under raw/guns)
 import sys, os
 import numpy as np
 
@@ -6,8 +6,8 @@ here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import bl
 
-DIR = os.path.join(here, '..', 'raw', 'guns', 'OBJ')
-OUT = os.path.join(here, '..', 'build', 'guns.npz')
+DIR = os.path.join(here, '..', '..', 'raw', 'guns', 'OBJ')
+OUT = os.path.join(here, '..', '..', 'build', 'guns.npz')
 # file, metres per unit, hand position in file units
 GUNS = [('Pistol_1', 0.108, (-0.10, -0.14)), ('SubmachineGun_1', 0.14, (-0.16, -0.12)), ('Shotgun_1', 0.19, (-0.03, 0.03))]
 MAX_TRIS = 380

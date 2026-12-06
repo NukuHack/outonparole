@@ -8,10 +8,12 @@
 #include "game.h"
 #include "cops.h"
 
-extern const unsigned char sfx_blob[];
-extern const int sfx_blob_len, sfx_rate, sfx_offsets[], sfx_clip_start[];
-extern const unsigned char voice_blob[];
-extern const int voice_blob_len, voice_rate, sfx_plain, voice_clip_start[];
+// build/sfx.c, in one of two shapes (./nob --audio=...). sound i owns clips sfx_offsets[i] .. sfx_offsets[i + 1].
+//  plain:  every clip is an embedded .ogg (sfx_clip_data / sfx_clip_size), sfx_blob_len is 0
+//  joined: ffmpeg made one vorbis stream per bank (sfx_blob, voice_blob) and clip_start says where each clip begins
+extern const unsigned char *const sfx_clip_data[], sfx_blob[], voice_blob[];
+extern const int sfx_clip_size[], sfx_offsets[], sfx_rate, voice_rate, sfx_plain, sfx_clips;
+extern const int sfx_blob_len, voice_blob_len, sfx_clip_start[], voice_clip_start[];
 
 #define RATE 44100
 #define BLK 64
@@ -148,34 +150,93 @@ static void put(Ch *c, const float *m, float *dry)
 // ---- sample bank
 
 static float *bank;
-static int nclips, nplain_samples;
+static int nclips, *clip_at;   // clip_at[c] .. clip_at[c + 1] is clip c in bank
 
-float *ogg_decode(const unsigned char *blob, int len, int *n);
+float *ogg_decode(const unsigned char *blob, int len, int *n, int *rate);
 int out_open(void (*fill)(float *out, unsigned frames));
-#ifndef __APPLE__
 void out_close(void);
-#endif
 
-static void load_bank(void)
+// every clip is decoded once, resampled to the rate its bank plays at (sfx_rate, or voice_rate for the
+// voice lines), and laid end to end with a short gap. plain linear interpolation up, box average down
+static float *resample(const float *in, int n, int from, int to, int *out_n)
 {
-    int n1, n2;
-    float *a = ogg_decode(sfx_blob, sfx_blob_len, &n1), *b = ogg_decode(voice_blob, voice_blob_len, &n2);
-    if (a && b) bank = malloc(sizeof(float) * ((size_t)n1 + n2));
+    int m = (int)((long long)n * to / from);
+    float *o = malloc(sizeof(float) * (size_t)(m > 0 ? m : 1));
+    if (!o) return NULL;
+    double step = (double)from / to;
+    for (int i = 0; i < m; i++) {
+        double a = i * step, b = a + step;
+        if (step > 1) {
+            int lo = (int)a, hi = (int)b > n ? n : (int)b;
+            float sum = 0;
+            for (int k = lo; k < hi; k++) sum += in[k];
+            o[i] = hi > lo ? sum / (hi - lo) : in[lo < n ? lo : n - 1];
+        } else {
+            int k = (int)a;
+            float f = (float)(a - k);
+            o[i] = in[k < n ? k : n - 1] * (1 - f) + in[k + 1 < n ? k + 1 : n - 1] * f;
+        }
+    }
+    *out_n = m;
+    return o;
+}
+
+// the stream pair from `--audio=ffmpeg`: already at the playback rates, clips laid end to end
+static void load_joined(void)
+{
+    int n1, n2, r1, r2;
+    float *a = ogg_decode(sfx_blob, sfx_blob_len, &n1, &r1), *b = ogg_decode(voice_blob, voice_blob_len, &n2, &r2);
+    clip_at = malloc(sizeof(int) * ((size_t)sfx_clips + 1));
+    if (a && b && clip_at) bank = malloc(sizeof(float) * ((size_t)n1 + n2));
     if (bank) {
         memcpy(bank, a, sizeof(float) * n1);
         memcpy(bank + n1, b, sizeof(float) * n2);
-        nplain_samples = n1;
+        for (int c = 0; c < sfx_clips; c++) clip_at[c] = c < sfx_plain ? sfx_clip_start[c] : n1 + voice_clip_start[c - sfx_plain];
+        clip_at[sfx_clips] = n1 + n2;
         nclips = sfx_offsets[S_COUNT];
+    } else {
+        free(clip_at);
+        clip_at = NULL;
     }
     free(a);
     free(b);
 }
 
-static int clip_start(int c) { return c < sfx_plain ? sfx_clip_start[c] : nplain_samples + voice_clip_start[c - sfx_plain]; }
-static int clip_len(int c)
+static void load_bank(void)
 {
-    return c < sfx_plain ? sfx_clip_start[c + 1] - sfx_clip_start[c] : voice_clip_start[c - sfx_plain + 1] - voice_clip_start[c - sfx_plain];
+    enum { GAP = 256 };
+    if (sfx_blob_len) { load_joined(); return; }
+    float **pcm = calloc((size_t)sfx_clips, sizeof *pcm);
+    int *len = calloc((size_t)sfx_clips, sizeof *len);
+    clip_at = malloc(sizeof(int) * ((size_t)sfx_clips + 1));
+    size_t total = 0;
+    int ok = pcm && len && clip_at;
+    for (int c = 0; ok && c < sfx_clips; c++) {
+        int n, rate;
+        float *raw = ogg_decode(sfx_clip_data[c], sfx_clip_size[c], &n, &rate);
+        if (!raw) { ok = 0; break; }
+        pcm[c] = resample(raw, n, rate, c < sfx_plain ? sfx_rate : voice_rate, &len[c]);
+        free(raw);
+        if (!pcm[c]) ok = 0;
+        clip_at[c] = (int)total;
+        total += (size_t)len[c] + GAP;
+    }
+    if (ok) bank = calloc(total ? total : 1, sizeof(float));
+    if (bank) {
+        for (int c = 0; c < sfx_clips; c++) memcpy(bank + clip_at[c], pcm[c], sizeof(float) * (size_t)len[c]);
+        clip_at[sfx_clips] = (int)total;
+        nclips = sfx_offsets[S_COUNT];
+    } else {
+        free(clip_at);
+        clip_at = NULL;
+    }
+    for (int c = 0; pcm && c < sfx_clips; c++) free(pcm[c]);
+    free(pcm);
+    free(len);
 }
+
+static int clip_start(int c) { return clip_at[c]; }
+static int clip_len(int c) { return clip_at[c + 1] - clip_at[c]; }
 
 // ---- one-shot voices
 
@@ -693,9 +754,7 @@ void audio_init(void)
 
 void audio_close(void)
 {
-#ifndef __APPLE__
     out_close();
-#endif
     free(bank);
     bank = NULL;
     if (getenv("OOP_AUDIO_STATS"))

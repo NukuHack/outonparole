@@ -1,12 +1,11 @@
 // rasterizes the game's polygon-only SVG into PNG-compressed Windows icons, or into build/game_icon.c.
-// usage: mk icon assets/icon.svg out.ico|out.c
+// usage: gen icon assets/icon.svg out.ico|out.c
 #include "common.h"
-#include "mk.h"
+#include "gen.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <zlib.h>
 
 typedef struct { double *xy; int n; unsigned char rgb[3]; } Layer;
 
@@ -27,14 +26,23 @@ static void be32(Str *s, uint32_t v)
     str_put(s, b, 4);
 }
 
+static uint32_t crc32_update(uint32_t c, const unsigned char *d, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        c ^= d[i];
+        for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    }
+    return c;
+}
+
 static void chunk(Str *out, const char *kind, const unsigned char *d, size_t n)
 {
     be32(out, (uint32_t)n);
     str_put(out, kind, 4);
     str_put(out, d, n);
-    uLong crc = crc32(0, (const Bytef *)kind, 4);
-    crc = crc32(crc, d, (uInt)n);
-    be32(out, (uint32_t)crc);
+    uint32_t crc = crc32_update(0xFFFFFFFFu, (const unsigned char *)kind, 4);
+    crc = ~crc32_update(crc, d, n);
+    be32(out, crc);
 }
 
 // the value of attribute `name` in the tag that starts at `tag` (up to `end`), copied
@@ -99,6 +107,29 @@ static Layer *read_svg(const char *path, int *count)
     return layers;
 }
 
+// zlib stream of uncompressed (stored) deflate blocks: no zlib needed, and the icons are a few KB either way
+static unsigned char *zlib_stored(const char *d, size_t n, size_t *outn)
+{
+    size_t blocks = n / 65535 + 1;
+    unsigned char *o = xmalloc(2 + n + blocks * 5 + 4), *w = o;
+    uint32_t a = 1, b = 0;
+    *w++ = 0x78; *w++ = 0x01;
+    for (size_t i = 0, left = n; i < blocks; i++) {
+        size_t len = left > 65535 ? 65535 : left;
+        *w++ = i == blocks - 1;
+        *w++ = (unsigned char)len; *w++ = (unsigned char)(len >> 8);
+        *w++ = (unsigned char)~len; *w++ = (unsigned char)(~len >> 8);
+        memcpy(w, d + (n - left), len);
+        w += len;
+        left -= len;
+    }
+    for (size_t i = 0; i < n; i++) { a = (a + (unsigned char)d[i]) % 65521; b = (b + a) % 65521; }
+    uint32_t ad = b << 16 | a;
+    *w++ = (unsigned char)(ad >> 24); *w++ = (unsigned char)(ad >> 16); *w++ = (unsigned char)(ad >> 8); *w++ = (unsigned char)ad;
+    *outn = (size_t)(w - o);
+    return o;
+}
+
 static void png_for(Str *png, const Layer *layers, int nl, int size)
 {
     Str px = { 0 };
@@ -121,9 +152,8 @@ static void png_for(Str *png, const Layer *layers, int nl, int size)
             str_put(&px, px4, 4);
         }
     }
-    uLongf zl = compressBound((uLong)px.len);
-    unsigned char *z = xmalloc(zl);
-    if (compress2(z, &zl, (const Bytef *)px.p, (uLong)px.len, 9) != Z_OK) die("zlib failed");
+    size_t zl;
+    unsigned char *z = zlib_stored(px.p, px.len, &zl);
     str_put(png, "\x89PNG\r\n\x1a\n", 8);
     unsigned char ihdr[13] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 6, 0, 0, 0 };
     ihdr[2] = (unsigned char)(size >> 8); ihdr[3] = (unsigned char)size;
@@ -140,7 +170,7 @@ static void le32(Str *s, unsigned v) { le16(s, v & 0xFFFF); le16(s, v >> 16); }
 
 int cmd_icon(int argc, char **argv)
 {
-    if (argc != 2) die("usage: mk icon <icon.svg> <out.ico|out.c>");
+    if (argc != 2) die("usage: gen icon <icon.svg> <out.ico|out.c>");
     const char *output = argv[1];
     size_t ol = strlen(output);
     int as_c = ol > 2 && !strcmp(output + ol - 2, ".c");

@@ -1,4 +1,4 @@
-# blender -b --python tools/prep_chars.py   ->  build/chars.npz
+# blender -b --python tools/blender/prep_chars.py   ->  build/chars.npz
 import sys, os
 import numpy as np
 
@@ -7,11 +7,11 @@ sys.path.insert(0, here)
 import bl
 from gltfio import Gltf, qmul, qinv, qrot, qmat
 
-RAW = os.path.join(here, '..', 'raw')
+RAW = os.path.join(here, '..', '..', 'raw')
 UAL = f'{RAW}/ual/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb'
 UBC = f'{RAW}/ubc/Universal Base Characters[Standard]/Base Characters/Godot - UE'
 HAIR = f'{RAW}/ubc/Universal Base Characters[Standard]/Hairstyles/Rigged to Head Bone/glTF (Godot -Unreal)'
-OUT = os.path.join(here, '..', 'build', 'chars.npz')
+OUT = os.path.join(here, '..', '..', 'build', 'chars.npz')
 
 KEEP = ['pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'Head', 'clavicle_l', 'upperarm_l', 'lowerarm_l',
         'hand_l', 'clavicle_r', 'upperarm_r', 'lowerarm_r', 'hand_r', 'thigh_l', 'calf_l', 'foot_l', 'ball_l',

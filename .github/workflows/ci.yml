@@ -1,0 +1,53 @@
+name: Build and check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install the X11 and OpenGL headers raylib needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+      - name: Build the game
+        run: |
+          cc -o nob nob.c
+          ./nob build
+      - name: Network checks (UDP handshake, lobby slots)
+        run: ./nob test
+
+  linux-best:
+    # the optional paths: liblzma for the model pack, ffmpeg with libvorbis for the sounds
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install headers and the optional tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev liblzma-dev ffmpeg
+      - name: Build with --best
+        run: |
+          cc -o nob nob.c
+          ./nob build --best
+
+  windows-cross:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+      - name: Cross-compile the Windows executable
+        run: |
+          cc -o nob nob.c
+          ./nob windows
